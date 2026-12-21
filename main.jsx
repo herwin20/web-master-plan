@@ -18,10 +18,18 @@ import {
   FileSpreadsheet,
   Moon,
   Sun,
+  LockKeyhole,
+  Eye,
+  EyeOff,
+  CircleAlert,
+  LoaderCircle,
+  ArrowRight,
+  ShieldCheck,
 } from "lucide-react";
 import { today, plan, snapshot, validReference, stages, day } from "./model";
 import "@fontsource-variable/plus-jakarta-sans";
 import "./style.css";
+import "./login.css";
 const weekday = (d) =>
   new Date(d).toLocaleDateString("id-ID", { weekday: "long", timeZone: "UTC" });
 const fmt = (x) =>
@@ -328,7 +336,10 @@ function HistoryView({ db, saveBatch, busy }) {
           <tbody>
             {list.map((r, i) => (
               <tr key={i}>
-                <td className="sticky-unit" style={{ position: "sticky", left: 0 }}>
+                <td
+                  className="sticky-unit"
+                  style={{ position: "sticky", left: 0 }}
+                >
                   {r.id}
                 </td>
                 <td>{date(r.date)}</td>
@@ -538,6 +549,198 @@ function ThemeToggle({ dark, onToggle }) {
   );
 }
 
+function LoginScreen({ dark, onToggle, onLogin }) {
+  const [password, setPassword] = useState("");
+  const [visible, setVisible] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [issue, setIssue] = useState(null);
+  const submitting = React.useRef(false);
+  const passwordRef = React.useRef(null);
+  const invalid = issue?.kind === "password";
+
+  async function submit(event) {
+    event.preventDefault();
+    if (submitting.current) return;
+    if (!password.length) {
+      setIssue({
+        kind: "password",
+        message: "Masukkan kata sandi aplikasi terlebih dahulu.",
+      });
+      passwordRef.current?.focus();
+      return;
+    }
+    submitting.current = true;
+    setPending(true);
+    setIssue(null);
+    try {
+      const result = await onLogin(password);
+      if (result) {
+        setIssue(result);
+        if (result.kind === "password") {
+          setVisible(false);
+          passwordRef.current?.focus();
+        }
+      }
+    } catch {
+      setIssue({
+        kind: "connection",
+        message:
+          "Tidak dapat terhubung ke server. Periksa koneksi dan coba lagi.",
+      });
+    } finally {
+      submitting.current = false;
+      setPending(false);
+    }
+  }
+
+  return (
+    <main className="mt-login">
+      <aside
+        className="mt-login__visual"
+        aria-label="Ilustrasi teknisi pemeliharaan pembangkit saat overhaul"
+      >
+        <div className="mt-login__visual-content">
+          <div className="mt-login__photo-brand">
+            <img
+              src="public/images/logo-overhaul.png"
+              className="mt-login__mark"
+              alt="Logo Jadwal Overhaul"
+            />
+            <span>
+              Muara Tawar<small>Perencanaan Pemeliharaan</small>
+            </span>
+          </div>
+          <div className="mt-login__visual-copy">
+            <h2>
+              Rencana pemeliharaan
+              <br />
+              Overhaul
+            </h2>
+            <p>
+              Pantau EOH, NOS, dan proyeksi jadwal overhaul unit pembangkit.
+            </p>
+          </div>
+        </div>
+      </aside>
+      <section className="mt-login__panel" aria-labelledby="mt-login-title">
+        <div className="mt-login__top">
+          <button
+            type="button"
+            className="mt-login__theme"
+            onClick={onToggle}
+            title={dark ? "Mode terang" : "Mode gelap"}
+            aria-label={
+              dark ? "Beralih ke mode terang" : "Beralih ke mode gelap"
+            }
+          >
+            {dark ? (
+              <Sun size={19} aria-hidden="true" />
+            ) : (
+              <Moon size={19} aria-hidden="true" />
+            )}
+          </button>
+        </div>
+        <div className="mt-login__body">
+          <div className="mt-login__heading">
+            <h1 id="mt-login-title">Jadwal Overhaul</h1>
+            <p>
+              Masuk menggunakan kata sandi aplikasi untuk mengakses dashboard
+              pemeliharaan.
+            </p>
+          </div>
+          <form
+            className="mt-login__form"
+            onSubmit={submit}
+            noValidate
+            aria-busy={pending}
+          >
+            <label htmlFor="mt-login-password">Kata sandi aplikasi</label>
+            <div className={"mt-login__field" + (invalid ? " is-invalid" : "")}>
+              <LockKeyhole size={19} aria-hidden="true" />
+              <input
+                id="mt-login-password"
+                ref={passwordRef}
+                name="password"
+                type={visible ? "text" : "password"}
+                autoComplete="current-password"
+                placeholder="Masukkan kata sandi"
+                value={password}
+                required
+                readOnly={pending}
+                aria-invalid={invalid}
+                aria-describedby={issue ? "mt-login-error" : undefined}
+                onChange={(event) => {
+                  setPassword(event.target.value);
+                  setIssue(null);
+                }}
+              />
+              <button
+                type="button"
+                className="mt-login__reveal"
+                disabled={pending}
+                aria-label={
+                  visible ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"
+                }
+                aria-pressed={visible}
+                onClick={() => setVisible((v) => !v)}
+              >
+                {visible ? (
+                  <EyeOff size={20} aria-hidden="true" />
+                ) : (
+                  <Eye size={20} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            {issue && (
+              <div id="mt-login-error" className="mt-login__error" role="alert">
+                <CircleAlert size={19} aria-hidden="true" />
+                <span>
+                  <strong>
+                    {invalid
+                      ? "Kata sandi belum sesuai"
+                      : "Login belum berhasil"}
+                  </strong>
+                  {issue.message}
+                </span>
+              </div>
+            )}
+            <button
+              type="submit"
+              className="mt-login__submit"
+              disabled={pending}
+            >
+              {pending ? (
+                <>
+                  <LoaderCircle
+                    className="mt-login__spinner"
+                    size={19}
+                    aria-hidden="true"
+                  />{" "}
+                  Memeriksa akses…
+                </>
+              ) : (
+                <>
+                  Masuk <ArrowRight size={19} aria-hidden="true" />
+                </>
+              )}
+            </button>
+          </form>
+          <div className="mt-login__help">
+            <ShieldCheck size={19} aria-hidden="true" />
+            <span>
+              Akses internal. Hubungi administrator jika membutuhkan kata sandi
+              atau bantuan.
+            </span>
+          </div>
+        </div>
+        <footer className="mt-login__footer">
+          UP Muara Tawar · Perencanaan Pemeliharaan
+        </footer>
+      </section>
+    </main>
+  );
+}
+
 function App() {
   const [theme, setTheme] = useState(() => {
     try {
@@ -569,29 +772,57 @@ function App() {
     } catch {}
   }
   const [login, ask] = useState(false);
-  async function auth(ev) {
-    ev.preventDefault();
-    const form = ev.currentTarget;
-    const password = new FormData(form).get("password");
-    saving(true);
+  async function auth(password) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
     try {
       const r = await fetch("/api/data", {
         method: "POST",
+        credentials: "same-origin",
+        cache: "no-store",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ kind: "login", password }),
+        signal: controller.signal,
       });
       if (!r.ok) {
-        fail((await r.json()).error);
-        return;
+        if (r.status === 401 || r.status === 403)
+          return {
+            kind: "password",
+            message:
+              "Kata sandi salah atau akses ditolak. Periksa kembali kata sandi Anda.",
+          };
+        if (r.status === 429)
+          return {
+            kind: "rate",
+            message:
+              "Terlalu banyak percobaan. Tunggu beberapa saat sebelum mencoba lagi.",
+          };
+        if (r.status >= 500)
+          return {
+            kind: "server",
+            message:
+              "Server sedang mengalami gangguan. Silakan coba lagi nanti.",
+          };
+        return {
+          kind: "server",
+          message:
+            "Permintaan login tidak dapat diproses. Coba lagi atau hubungi administrator.",
+        };
       }
-      form.reset();
-      ask(false);
       fail("");
-      await sync();
-    } catch {
-      fail("Gagal terhubung ke server.");
+      ask(false);
+      // useEffect akan memuat data sekali setelah login berhasil.
+      return null;
+    } catch (e) {
+      return {
+        kind: "connection",
+        message:
+          e.name === "AbortError"
+            ? "Server tidak merespons dalam 15 detik. Silakan coba lagi."
+            : "Tidak dapat terhubung ke server. Periksa koneksi internet dan coba lagi.",
+      };
     } finally {
-      saving(false);
+      clearTimeout(timeout);
     }
   }
   async function logout() {
@@ -628,13 +859,14 @@ function App() {
         body: JSON.stringify(input || { kind: "monitor" }),
         signal: AbortSignal.timeout(15000),
       });
-      const data = await res.json();
+      if (seq !== ticket.current) return false;
       if (res.status === 401) {
         setDB(null);
         ask(true);
         fail("");
         return false;
       }
+      const data = await res.json();
       if (!res.ok) throw Error(data.error || "Gagal memuat data");
       if (seq === ticket.current) {
         setDB(data);
@@ -674,47 +906,76 @@ function App() {
     [entry, choose] = useState(""),
     [status, show] = useState(0);
   if (login)
-    return (
-      <main className="sign">
-        <form className="box dialog" onSubmit={auth}>
-          <div className="sign-theme">
-            <ThemeToggle dark={dark} onToggle={toggleTheme} />
-          </div>
-          <div className="brand">
-            <span>
-              <Activity color="white" />
-            </span>{" "}
-            Muara Tawar
-          </div>
-          <h1>Jadwal Overhaul</h1>
-          <p>
-            Masuk untuk melihat rencana 10 tahun dan memperbarui EOH atau NOS.
-          </p>
-          <label>
-            Kata sandi aplikasi
-            <input
-              autoComplete="current-password"
-              name="password"
-              type="password"
-              required
-              autoFocus
-            />
-          </label>
-          <p role="alert" className="warn">
-            {error}
-          </p>
-          <button className="primary" disabled={busy}>
-            {busy ? "Memeriksa…" : "Masuk"}
-          </button>
-        </form>
-      </main>
-    );
+    return <LoginScreen dark={dark} onToggle={toggleTheme} onLogin={auth} />;
   if (!db)
     return (
       <main className="wrap intro">
-        <h2>Jadwal Overhaul</h2>
-        <p>{error || "Memuat data Muara Tawar…"}</p>
-        {error && <button onClick={() => sync()}>Coba lagi</button>}
+        <div className="loading-screen">
+          <div className="loading-spinner" aria-hidden="true" />
+          <h2>Jadwal Overhaul</h2>
+          <p>{error || "Memuat data Muara Tawar…"}</p>
+          {error && (
+            <button className="primary" onClick={() => sync()}>
+              Coba lagi
+            </button>
+          )}
+        </div>
+        <style>{`
+          .intro {
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          }
+          .loading-screen {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            gap: 14px;
+            animation: loadingFadeIn 0.4s ease both;
+          }
+          .loading-spinner {
+            width: 48px;
+            height: 48px;
+            border-radius: 50%;
+            border: 4px solid var(--soft, rgba(127, 127, 127, 0.25));
+            border-top-color: var(--blue, #079386);
+            animation: loadingSpin 0.8s linear infinite;
+          }
+          .loading-screen h2 {
+            margin: 0;
+          }
+          .loading-screen p {
+            margin: 0;
+            color: var(--muted, #6b7280);
+          }
+          @keyframes loadingSpin {
+            to {
+              transform: rotate(360deg);
+            }
+          }
+          @keyframes loadingFadeIn {
+            from {
+              opacity: 0;
+              transform: translateY(8px);
+            }
+            to {
+              opacity: 1;
+              transform: translateY(0);
+            }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .loading-spinner {
+              animation: none;
+              border-top-color: var(--blue, #079386);
+            }
+            .loading-screen {
+              animation: none;
+            }
+          }
+        `}</style>
       </main>
     );
   const logs = db.logs;
@@ -767,7 +1028,10 @@ function App() {
     return (
       <>
         {alert && (
-          <small className="alert-flag" style={{ fontWeight: 700, whiteSpace: "normal" }}>
+          <small
+            className="alert-flag"
+            style={{ fontWeight: 700, whiteSpace: "normal" }}
+          >
             ⚠ Limit aktual {alert.trigger} · {alert.read ? "Dibaca" : "Baru"}
           </small>
         )}
@@ -998,9 +1262,16 @@ function App() {
       <header>
         <div className="wrap line">
           <div className="brand">
-            <span>
-              <Activity />
-            </span>{" "}
+            <img
+              src="public/images/logo-overhaul.png"
+              alt="Logo Jadwal Overhaul"
+              style={{
+                width: 38,
+                height: 38,
+                objectFit: "contain",
+                borderRadius: 10,
+              }}
+            />
             Muara Tawar <i /> <small>Perencanaan Pemeliharaan</small>
           </div>
           <div className="actions">
@@ -1771,10 +2042,7 @@ function App() {
             {alerts.map((a) => {
               const x = db.units.find((x) => x.id === a.id);
               return (
-                <article
-                  key={a.key}
-                  className="alert-item"
-                >
+                <article key={a.key} className="alert-item">
                   <div className="line">
                     <strong className="alert-title">
                       {a.id} · Limit {a.trigger}

@@ -1,0 +1,386 @@
+/* Halaman login saja — tidak mengubah komponen dashboard. */
+.mt-login {
+  --login-bg: #ffffff;
+  --login-ink: #111d35;
+  --login-muted: #607089;
+  --login-border: #e0e6ef;
+  --login-field: #fff;
+  --login-accent: #215ff2;
+  --login-danger: #a82328;
+  --login-danger-bg: #fff2f2;
+  --login-danger-border: #f1c6c8;
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(420px, 0.85fr);
+  background: var(--login-bg);
+  color: var(--login-ink);
+  font-family: "Plus Jakarta Sans Variable", system-ui, sans-serif;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+:root.dark .mt-login {
+  --login-bg: #0c1321;
+  --login-ink: #eff5ff;
+  --login-muted: #a4b4cc;
+  --login-border: #334157;
+  --login-field: #141e30;
+  --login-accent: #72aaff;
+  --login-danger: #ffc5c7;
+  --login-danger-bg: #381f2a;
+  --login-danger-border: #713941;
+}
+.mt-login *,
+.mt-login *::before,
+.mt-login *::after {
+  box-sizing: border-box;
+}
+.mt-login__visual {
+  min-width: 0;
+  position: relative;
+  isolation: isolate;
+  background: #203246 url("public/images/overhaul-maintenance.webp") center /
+    cover no-repeat;
+  color: #fff;
+  overflow: hidden;
+}
+.mt-login__visual::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(
+    180deg,
+    rgba(7, 20, 35, 0.72) 0%,
+    rgba(7, 20, 35, 0.04) 38%,
+    rgba(7, 20, 35, 0.2) 54%,
+    rgba(7, 20, 35, 0.88) 100%
+  );
+}
+.mt-login__visual-content {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(28px, 4.5vw, 72px);
+  gap: 180px;
+}
+.mt-login__photo-brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 17px;
+  font-weight: 700;
+}
+.mt-login__photo-brand small {
+  display: block;
+  color: #dce5f3;
+  font-size: 12px;
+  font-weight: 500;
+  margin-top: 4px;
+}
+.mt-login__mark {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: #215ff2;
+  color: #fff;
+}
+.mt-login__visual-copy {
+  max-width: 530px;
+  padding-bottom: 10px;
+}
+.mt-login__visual-copy h2 {
+  color: #fff;
+  margin: 0 0 16px;
+  font-size: clamp(30px, 3.4vw, 54px);
+  line-height: 1.16;
+  letter-spacing: -0.045em;
+  font-weight: 700;
+}
+.mt-login__visual-copy p {
+  color: #e3ebf5;
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.7;
+  max-width: 430px;
+}
+.mt-login__panel {
+  min-width: 0;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: clamp(24px, 4vw, 56px);
+  gap: 28px;
+}
+.mt-login__top {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 16px;
+}
+.mt-login button {
+  font-family: inherit;
+  cursor: pointer;
+}
+.mt-login__theme,
+.mt-login__reveal {
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  color: var(--login-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+}
+.mt-login__theme {
+  border: 1px solid var(--login-border);
+  background: var(--login-field);
+}
+.mt-login__theme:hover,
+.mt-login__reveal:hover {
+  color: var(--login-accent);
+}
+.mt-login__body {
+  width: 100%;
+  max-width: 408px;
+  margin: auto;
+  animation: mt-login-in 0.32s ease both;
+}
+.mt-login__heading h1 {
+  margin: 0 0 12px;
+  font-size: clamp(28px, 3vw, 38px);
+  line-height: 1.2;
+  font-weight: 750;
+  letter-spacing: -0.045em;
+  color: var(--login-ink);
+}
+.mt-login__heading p {
+  margin: 0;
+  color: var(--login-muted);
+  line-height: 1.7;
+  font-size: 14px;
+}
+.mt-login__form {
+  display: grid;
+  gap: 10px;
+  margin-top: 30px;
+}
+.mt-login__form label {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--login-ink);
+}
+.mt-login__field {
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  gap: 9px;
+  padding: 0 7px 0 15px;
+  border: 1px solid var(--login-border);
+  border-radius: 11px;
+  background: var(--login-field);
+  color: var(--login-muted);
+  transition:
+    border-color 0.18s,
+    box-shadow 0.18s;
+}
+.mt-login__field > svg {
+  flex: 0 0 19px;
+}
+.mt-login__field:focus-within {
+  border-color: var(--login-accent);
+  box-shadow: 0 0 0 3px #215ff226;
+}
+.mt-login__field.is-invalid {
+  border-color: var(--login-danger);
+}
+.mt-login__field.is-invalid:focus-within {
+  box-shadow: 0 0 0 3px #ce3a3a22;
+}
+.mt-login__field input {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  height: 52px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--login-ink);
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  box-shadow: none;
+  font: inherit;
+  font-size: 15px;
+}
+.mt-login__field input:focus {
+  outline: none;
+  box-shadow: none;
+}
+.mt-login__field input::placeholder {
+  color: var(--login-muted);
+  opacity: 0.85;
+}
+.mt-login__field input::-ms-reveal {
+  display: none;
+}
+.mt-login__error {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--login-danger-bg);
+  border: 1px solid var(--login-danger-border);
+  color: var(--login-danger);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.mt-login__error > svg {
+  flex: 0 0 19px;
+  margin-top: 2px;
+}
+.mt-login__error strong {
+  display: block;
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+.mt-login__submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 52px;
+  width: 100%;
+  margin-top: 8px;
+  border: 0;
+  border-radius: 10px;
+  color: white;
+  background: #215ff2;
+  font-size: 14px;
+  font-weight: 700;
+  transition:
+    background 0.18s,
+    transform 0.18s;
+}
+.mt-login__submit:hover:not(:disabled) {
+  background: #144dd2;
+}
+.mt-login__submit:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.mt-login button:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+.mt-login button:focus-visible {
+  outline: 2px solid var(--login-accent);
+  outline-offset: 3px;
+}
+.mt-login__help {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  color: var(--login-muted);
+  margin-top: 27px;
+  padding-top: 22px;
+  border-top: 1px solid var(--login-border);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.mt-login__help svg {
+  flex: 0 0 19px;
+  margin-top: 1px;
+  color: var(--login-accent);
+}
+.mt-login__footer {
+  color: var(--login-muted);
+  font-size: 11px;
+  text-align: center;
+}
+.mt-login__spinner {
+  animation: mt-login-spin 0.8s linear infinite;
+}
+@keyframes mt-login-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes mt-login-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (max-width: 850px) {
+  .mt-login {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .mt-login__visual {
+    min-height: 225px;
+    background-position: center 43%;
+  }
+  .mt-login__visual-content {
+    padding: 24px;
+    gap: 52px;
+  }
+  .mt-login__visual-copy {
+    padding: 0;
+  }
+  .mt-login__visual-copy h2 {
+    font-size: 27px;
+    margin: 0 0 7px;
+  }
+  .mt-login__visual-copy p {
+    font-size: 12px;
+  }
+  .mt-login__panel {
+    padding: 24px;
+    gap: 20px;
+  }
+  .mt-login__top {
+    min-height: 44px;
+  }
+  .mt-login__body {
+    margin: 0 auto auto;
+  }
+  .mt-login__footer {
+    margin-top: 12px;
+  }
+}
+@media (max-width: 380px) {
+  .mt-login__visual-content {
+    padding: 19px;
+    gap: 36px;
+  }
+  .mt-login__panel {
+    padding: 19px;
+  }
+  .mt-login__visual-copy h2 {
+    font-size: 24px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mt-login *,
+  .mt-login *::before,
+  .mt-login *::after {
+    animation: none;
+    transition: none;
+  }
+}
