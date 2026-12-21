@@ -1,0 +1,8 @@
+secrets/
+*.pem
+*.key
+*.test.js
+.env*
+template/
+**/*service*account*.json
+testdata/

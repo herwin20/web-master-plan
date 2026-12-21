@@ -1,0 +1,14 @@
+node_modules/
+dist/
+.vercel/
+.env*
+!.env.example
+*.json
+!package.json
+!package-lock.json
+!vercel.json
+secrets/
+*.pem
+*.key
+*.log
+template/

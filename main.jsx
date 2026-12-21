@@ -1,0 +1,1868 @@
+import { logChanges, readHistoryFile, validateLogBatch } from "./model.js";
+import React, { useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Bell,
+  Gauge,
+  CalendarDays,
+  Timer,
+  TriangleAlert,
+  Plus,
+  Download,
+  ChevronRight,
+  Activity,
+  Search,
+  X,
+  History,
+  Settings2,
+  FileSpreadsheet,
+  Moon,
+  Sun,
+} from "lucide-react";
+import { today, plan, snapshot, validReference, stages, day } from "./model";
+import "@fontsource-variable/plus-jakarta-sans";
+import "./style.css";
+const weekday = (d) =>
+  new Date(d).toLocaleDateString("id-ID", { weekday: "long", timeZone: "UTC" });
+const fmt = (x) =>
+  x == null ? "—" : x.toLocaleString("id-ID", { maximumFractionDigits: 3 });
+const date = (d) =>
+  d
+    ? new Date(d).toLocaleDateString("id-ID", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      })
+    : "Belum tersedia";
+function ohEnd(s) {
+  if (!s.date || !(s.duration > 0) || !s.resumeDate) return s.date;
+  return new Date(
+    Math.max(Date.parse(s.date), Date.parse(s.resumeDate) - 86400000),
+  )
+    .toISOString()
+    .slice(0, 10);
+}
+function ohRange(s, short = false) {
+  if (!s.date) return "Belum tersedia";
+  const end = ohEnd(s);
+  const fmtPart = (v, month, year) =>
+    new Date(v).toLocaleDateString("id-ID", {
+      timeZone: "UTC",
+      day: "numeric",
+      month: month ? (short ? "short" : "long") : undefined,
+      year: year ? "numeric" : undefined,
+    });
+  const crossYear = s.date.slice(0, 4) !== end.slice(0, 4);
+  const crossMonth = s.date.slice(0, 7) !== end.slice(0, 7);
+  const right = fmtPart(end, true, !short || crossYear);
+  if (s.date === end) return right;
+  return fmtPart(s.date, crossMonth, crossYear) + " – " + right;
+}
+function save(name, data) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(
+    new Blob([data], { type: "text/plain;charset=utf-8" }),
+  );
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 500);
+}
+function Rate({ value, onChange }) {
+  const [raw, set] = useState(String(+value.toFixed(4)));
+  React.useEffect(() => {
+    if (+raw !== value) set(String(+value.toFixed(4)));
+  }, [value]);
+  return (
+    <input
+      type="number"
+      min="0"
+      step="any"
+      value={raw}
+      onChange={(e) => {
+        const v = e.target.value;
+        set(v);
+        if (v !== "" && +v >= 0) onChange(+v);
+      }}
+      onBlur={() => set(String(+value.toFixed(4)))}
+    />
+  );
+}
+const key = "mt-online-v1";
+function useLocal(id, init) {
+  const [v, set] = useState(
+    () => JSON.parse(localStorage.getItem(key + id) || "null") ?? init,
+  );
+  return [
+    v,
+    (x) => {
+      localStorage.setItem(key + id, JSON.stringify(x));
+      set(x);
+    },
+  ];
+}
+// Selisih harian tetap dihitung dari pembacaan aktual, terpisah dari jumlah dua nilai.
+function actualChanges(records) {
+  const readings = records.map((raw) => ({
+    id: raw.id,
+    date: raw.date,
+    e: raw.e,
+    n: raw.n,
+    raw,
+  }));
+  return logChanges(readings).map((x) => ({
+    ...x.raw,
+    prev: x.prev?.raw,
+    days: x.days,
+    de: x.de,
+    dn: x.dn,
+    epd: x.epd,
+    npd: x.npd,
+  }));
+}
+function HistoryView({ db, saveBatch, busy }) {
+  const [unit, filter] = useState(""),
+    [at, chooseDate] = useState(""),
+    [pending, stage] = useState([]),
+    [msg, report] = useState("");
+  const list = actualChanges(db.logs).filter(
+    (r) => (!unit || r.id === unit) && (!at || r.date === at),
+  );
+  const skip = pending.filter((r) =>
+    db.logs.some((x) => r.id === x.id && r.date === x.date),
+  );
+  const fresh = pending.filter((r) => !skip.includes(r));
+  const error = fresh.length ? validateLogBatch(fresh, db.units, db.logs) : "";
+  const precise = (v) =>
+    v == null ? "—" : v.toLocaleString("id-ID", { maximumFractionDigits: 5 });
+  const headers = [
+    "Unit",
+    "Tanggal",
+    "EOH Now",
+    "EOH kumulatif",
+    "NOS Now",
+    "NOS kumulatif",
+    "Sebelumnya",
+    "EOH sebelumnya",
+    "Kum. EOH sebelumnya",
+    "NOS sebelumnya",
+    "Kum. NOS sebelumnya",
+    "Hari",
+    "Δ EOH",
+    "EOH/hari",
+    "Δ NOS",
+    "NOS/hari",
+    "Waktu simpan (WIB)",
+  ];
+  const localTime = (x) =>
+    x && Number.isFinite(Date.parse(x))
+      ? new Date(x).toLocaleString("id-ID", { timeZone: "Asia/Jakarta" })
+      : "—";
+  function download() {
+    const lines = list.map((r) =>
+      [
+        r.id,
+        r.date,
+        r.e,
+        r.ec,
+        r.n,
+        r.nc,
+        r.prev?.date,
+        r.prev?.e,
+        r.prev?.ec,
+        r.prev?.n,
+        r.prev?.nc,
+        r.days || null,
+        r.de,
+        r.epd,
+        r.dn,
+        r.npd,
+        localTime(r.saved),
+      ]
+        .map((v) =>
+          typeof v === "number" ? String(+v.toFixed(6)).replace(".", ",") : v,
+        )
+        .join(";"),
+    );
+    save(
+      "Perbandingan-EOH.csv",
+      "\ufeff" + [headers.join(";"), ...lines].join("\r\n"),
+    );
+  }
+  async function read(e) {
+    const f = e.target.files[0];
+    e.target.value = "";
+    stage([]);
+    report("");
+    if (!f) return;
+    try {
+      if (f.size > 100000) throw Error("Batas file 100 KB.");
+      const items = readHistoryFile(await f.text());
+      if (!items.length || items.length > 100)
+        throw Error("Pilih 1–100 baris.");
+      stage(items);
+    } catch (ex) {
+      report(ex.message);
+    }
+  }
+  return (
+    <>
+      <p>
+        {list.length} dari {db.logs.length} catatan · {db.mode}. Kumulatif input
+        baru menjumlahkan dua pembacaan terakhir. Laju harian memakai selisih
+        EOH Now atau NOS Now. Periksa angka yang turun.
+      </p>
+      <div className="line" style={{ flexWrap: "wrap", marginBottom: 12 }}>
+        <select
+          style={{ width: "auto" }}
+          aria-label="Filter unit"
+          value={unit}
+          onChange={(e) => filter(e.target.value)}
+        >
+          <option value="">Semua unit</option>
+          {db.units.map((x) => (
+            <option key={x.id}>{x.id}</option>
+          ))}
+        </select>
+        <select
+          style={{ width: "auto" }}
+          aria-label="Filter tanggal"
+          value={at}
+          onChange={(e) => chooseDate(e.target.value)}
+        >
+          <option value="">Semua tanggal</option>
+          {[...new Set(db.logs.map((r) => r.date))]
+            .sort()
+            .reverse()
+            .map((d) => (
+              <option key={d} value={d}>
+                {date(d)}
+              </option>
+            ))}
+        </select>
+        <button disabled={!list.length} onClick={download}>
+          <FileSpreadsheet /> Ekspor perbandingan
+        </button>
+        <label
+          className="chip"
+          style={{ cursor: "pointer", padding: 11, margin: 0 }}
+        >
+          Impor riwayat CSV
+          <input
+            hidden
+            type="file"
+            accept=".csv,.txt,.tsv"
+            onChange={read}
+            disabled={busy}
+          />
+        </label>
+      </div>
+      {msg && <p role="status">{msg}</p>}
+      {pending.length > 0 && (
+        <div className="note">
+          <strong>
+            {fresh.length} baris baru · {skip.length} dilewati karena unit dan
+            tanggal sudah ada
+          </strong>
+          {skip.length > 0 && (
+            <p>{skip.map((x) => x.id + " " + x.date).join(", ")}</p>
+          )}
+          {error && <p className="warn">{error}</p>}
+          <div className="scroll" style={{ maxHeight: 200 }}>
+            <table>
+              <thead>
+                <tr>
+                  {headers.slice(0, 6).map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {fresh.map((r, i) => (
+                  <tr key={i}>
+                    <td>{r.id}</td>
+                    <td>{r.date}</td>
+                    <td>{fmt(r.e)}</td>
+                    <td>{fmt(r.ec)}</td>
+                    <td>{fmt(r.n)}</td>
+                    <td>{fmt(r.nc)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="actions">
+            <button
+              disabled={busy || !fresh.length || !!error}
+              className="primary"
+              onClick={async () => {
+                if (await saveBatch(fresh)) {
+                  report(fresh.length + " catatan tersimpan di " + db.mode);
+                  stage([]);
+                  filter("");
+                  chooseDate("");
+                }
+              }}
+            >
+              {busy ? "Menyimpan…" : "Simpan " + fresh.length + " baris"}
+            </button>
+            <button disabled={busy} onClick={() => stage([])}>
+              Batal
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="scroll" style={{ maxHeight: "52vh" }}>
+        <table>
+          <thead>
+            <tr>
+              {[0, 1, 6, 11, 2, 7, 3, 8, 12, 13, 4, 9, 5, 10, 14, 15, 16].map(
+                (i) => (
+                  <th style={{ position: "sticky", top: 0, zIndex: 2 }} key={i}>
+                    {headers[i]}
+                  </th>
+                ),
+              )}
+            </tr>
+          </thead>
+          <tbody>
+            {list.map((r, i) => (
+              <tr key={i}>
+                <td className="sticky-unit" style={{ position: "sticky", left: 0 }}>
+                  {r.id}
+                </td>
+                <td>{date(r.date)}</td>
+                <td>{date(r.prev?.date)}</td>
+                <td>{r.days || "—"}</td>
+                <td>{fmt(r.e)}</td>
+                <td>{fmt(r.prev?.e)}</td>
+                <td>{fmt(r.ec)}</td>
+                <td>{fmt(r.prev?.ec)}</td>
+                <td>{fmt(r.de)}</td>
+                <td className="rate-cell">{precise(r.epd)}</td>
+                <td>{fmt(r.n)}</td>
+                <td>{fmt(r.prev?.n)}</td>
+                <td>{fmt(r.nc)}</td>
+                <td>{fmt(r.prev?.nc)}</td>
+                <td>{fmt(r.dn)}</td>
+                <td className="rate-cell">{precise(r.npd)}</td>
+                <td>{localTime(r.saved)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!list.length && (
+        <p>
+          Belum ada catatan pada pilihan ini. Gunakan Input EOH atau impor
+          riwayat.
+        </p>
+      )}
+    </>
+  );
+}
+
+// Kumulatif untuk input baru = dua pembacaan aktual berurutan.
+function counterState(history, at, field, value, master) {
+  const previous =
+    history.findLast((x) => x.date < at && x[field] != null) ??
+    (!history.length && master?.date < at && master[field] != null
+      ? master
+      : null);
+  const base = previous?.[field] ?? 0;
+  const cumulative = value == null ? null : Number((base + value).toFixed(8));
+  return { previous, base, cumulative, reset: value != null && value < base };
+}
+function CounterForm({ db, current, choose, submit, busy, initial }) {
+  const [at, setAt] = useState(initial);
+  const [form, update] = useState({});
+  const rows = db.logs
+    .filter((x) => x.id === current.id)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const duplicate = rows.some((x) => x.date === at);
+  const values = { id: current.id, date: at, n: null, nc: null };
+  const fields = current.dual ? ["e", "n"] : ["e"];
+  const number = (k) =>
+    form[k] == null || form[k] === "" ? null : Number(form[k]);
+  const stats = fields.map((k) => {
+    const v = number(k);
+    const state = counterState(rows, at, k, v, {
+      ...db.units.find((x) => x.id === current.id),
+      date: db.date,
+      master: true,
+    });
+    values[k] = v;
+    values[k + "c"] = state.cumulative;
+    return { ...state, k, label: k === "e" ? "EOH" : "NOS" };
+  });
+  const change = (k, v) => update((old) => ({ ...old, [k]: v }));
+  const invalid =
+    duplicate ||
+    !at ||
+    stats.some((s) => values[s.k] == null || s.cumulative == null);
+  return (
+    <form
+      onSubmit={(ev) => {
+        ev.preventDefault();
+        if (!invalid && !busy) submit(values);
+      }}
+    >
+      <div className="fields">
+        <label>
+          Unit
+          <select
+            value={current.id}
+            disabled={busy}
+            onChange={(e) => {
+              choose(e.target.value);
+              update({});
+            }}
+          >
+            {db.units.map((x) => (
+              <option key={x.id}>{x.id}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Tanggal
+          <input
+            type="date"
+            value={at}
+            max={today()}
+            min="2000-01-01"
+            required
+            disabled={busy}
+            onChange={(e) => {
+              setAt(e.target.value);
+              update({});
+            }}
+          />
+        </label>
+      </div>
+      <div className="note reference-note" style={{ marginTop: 14 }}>
+        <strong>Pembacaan sebelumnya · {current.id}</strong>
+        {stats.map(({ k, label, previous }) => (
+          <div key={k} style={{ marginTop: 5, fontSize: 14 }}>
+            {previous ? (
+              <>
+                <strong>
+                  {label} {fmt(previous[k])}
+                </strong>{" "}
+                · {date(previous.date)}
+                {previous.master ? " (master)" : ""}
+              </>
+            ) : (
+              "Belum ada " + label + " sebelumnya. Nilai awal 0."
+            )}
+          </div>
+        ))}
+      </div>
+      {duplicate && (
+        <p className="warn" role="alert">
+          Catatan pada tanggal ini sudah ada. Pilih tanggal baru.
+        </p>
+      )}
+      {rows.some((x) => x.date > at) && (
+        <p>
+          Ini input untuk periode sebelumnya. Kumulatif dihitung dari riwayat
+          sebelum tanggal pilihan.
+        </p>
+      )}
+      {stats.map(({ k, label, base, cumulative, reset }) => (
+        <React.Fragment key={k}>
+          <div className="fields">
+            <label>
+              {label} Now
+              <input
+                name={k}
+                type="number"
+                step={k === "n" ? 1 : "any"}
+                min="0"
+                required
+                value={form[k] ?? ""}
+                placeholder="Angka aktual"
+                disabled={busy}
+                onChange={(ev) => change(k, ev.target.value)}
+              />
+            </label>
+            <label>
+              {label} kumulatif · otomatis
+              <input
+                name={k + "c"}
+                readOnly
+                value={cumulative == null ? "" : fmt(cumulative)}
+                placeholder="Otomatis"
+                className="calculated-input"
+              />
+            </label>
+          </div>
+          <div className="sub" aria-live="polite">
+            {fmt(base)} +{" "}
+            {cumulative == null
+              ? label + " Now"
+              : fmt(values[k]) + " = " + fmt(cumulative)}
+          </div>
+          {reset && (
+            <div className="sub warn">
+              {label} Now lebih rendah dari sebelumnya. Periksa apakah terjadi
+              reset sebelum menyimpan.
+            </div>
+          )}
+        </React.Fragment>
+      ))}
+      <p>
+        Satu catatan per unit per tanggal di {db.mode}. Ketik angka tanpa
+        pemisah ribuan.
+      </p>
+      <button disabled={busy || invalid} className="primary">
+        {busy ? "Menyimpan…" : "Simpan online"}
+      </button>
+    </form>
+  );
+}
+
+function ThemeToggle({ dark, onToggle }) {
+  const Icon = dark ? Sun : Moon;
+  const label = dark ? "Mode terang" : "Mode gelap";
+  return (
+    <button
+      type="button"
+      className="theme-toggle"
+      aria-label={"Beralih ke " + label.toLowerCase()}
+      title={label}
+      onClick={onToggle}
+    >
+      <Icon aria-hidden="true" />
+      <span>{label}</span>
+    </button>
+  );
+}
+
+function App() {
+  const [theme, setTheme] = useState(() => {
+    try {
+      const saved = localStorage.getItem("mt-theme");
+      if (saved === "light" || saved === "dark") return saved;
+    } catch {}
+    return "system";
+  });
+  const [systemDark, setSystemDark] = useState(
+    () => window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false,
+  );
+  const dark = theme === "dark" || (theme === "system" && systemDark);
+  React.useEffect(() => {
+    const media = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = (event) => setSystemDark(event.matches);
+    setSystemDark(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  React.useEffect(() => {
+    document.documentElement.classList.toggle("dark", dark);
+    document.documentElement.style.colorScheme = dark ? "dark" : "light";
+  }, [dark]);
+  function toggleTheme() {
+    const next = dark ? "light" : "dark";
+    setTheme(next);
+    try {
+      localStorage.setItem("mt-theme", next);
+    } catch {}
+  }
+  const [login, ask] = useState(false);
+  async function auth(ev) {
+    ev.preventDefault();
+    const form = ev.currentTarget;
+    const password = new FormData(form).get("password");
+    saving(true);
+    try {
+      const r = await fetch("/api/data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "login", password }),
+      });
+      if (!r.ok) {
+        fail((await r.json()).error);
+        return;
+      }
+      form.reset();
+      ask(false);
+      fail("");
+      await sync();
+    } catch {
+      fail("Gagal terhubung ke server.");
+    } finally {
+      saving(false);
+    }
+  }
+  async function logout() {
+    try {
+      const r = await fetch("/api/data", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "logout" }),
+      });
+      if (!r.ok) throw Error();
+      location.reload();
+    } catch {
+      alert("Gagal keluar. Periksa jaringan.");
+    }
+  }
+  const [draft, write] = useLocal("draft5", {});
+  const [matrix, view] = useState(true),
+    [offset, shift] = useState(1);
+  const [proposed, propose] = useState({});
+  const [detail, inspect] = useState(false);
+  const [notice, notify] = useState("");
+  const [db, setDB] = useState(null),
+    [error, fail] = useState(""),
+    [saved, stamp] = useState(""),
+    [busy, saving] = useState(false);
+  const ticket = React.useRef(0);
+  async function sync(input) {
+    const seq = ++ticket.current;
+    try {
+      const res = await fetch("/api/data", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input || { kind: "monitor" }),
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = await res.json();
+      if (res.status === 401) {
+        setDB(null);
+        ask(true);
+        fail("");
+        return false;
+      }
+      if (!res.ok) throw Error(data.error || "Gagal memuat data");
+      if (seq === ticket.current) {
+        setDB(data);
+        fail("");
+        stamp(
+          new Date().toLocaleTimeString("id-ID", { timeZone: "Asia/Jakarta" }),
+        );
+      }
+      return true;
+    } catch (e) {
+      const msg = e.message?.startsWith("EOH:")
+        ? e.message.slice(4)
+        : "Koneksi terganggu. Periksa riwayat sebelum mengulang.";
+      if (seq === ticket.current) fail(msg);
+      if (input) alert(msg);
+      return false;
+    }
+  }
+  const lock = React.useRef(false);
+  React.useEffect(() => {
+    if (login) return;
+    const poll = () => {
+      if (!document.hidden && !lock.current) sync();
+    };
+    poll();
+    const t = setInterval(poll, 10000);
+    document.addEventListener("visibilitychange", poll);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", poll);
+    };
+  }, [login]);
+  const [block, filter] = useState("Semua"),
+    [query, search] = useState(""),
+    [selected, select] = useState(""),
+    [modal, open] = useState(""),
+    [entry, choose] = useState(""),
+    [status, show] = useState(0);
+  if (login)
+    return (
+      <main className="sign">
+        <form className="box dialog" onSubmit={auth}>
+          <div className="sign-theme">
+            <ThemeToggle dark={dark} onToggle={toggleTheme} />
+          </div>
+          <div className="brand">
+            <span>
+              <Activity color="white" />
+            </span>{" "}
+            Muara Tawar
+          </div>
+          <h1>Jadwal Overhaul</h1>
+          <p>
+            Masuk untuk melihat rencana 10 tahun dan memperbarui EOH atau NOS.
+          </p>
+          <label>
+            Kata sandi aplikasi
+            <input
+              autoComplete="current-password"
+              name="password"
+              type="password"
+              required
+              autoFocus
+            />
+          </label>
+          <p role="alert" className="warn">
+            {error}
+          </p>
+          <button className="primary" disabled={busy}>
+            {busy ? "Memeriksa…" : "Masuk"}
+          </button>
+        </form>
+      </main>
+    );
+  if (!db)
+    return (
+      <main className="wrap intro">
+        <h2>Jadwal Overhaul</h2>
+        <p>{error || "Memuat data Muara Tawar…"}</p>
+        {error && <button onClick={() => sync()}>Coba lagi</button>}
+      </main>
+    );
+  const logs = db.logs;
+  const comparisons = actualChanges(logs);
+  const actualReadings = [...logs].sort((a, b) => a.date.localeCompare(b.date));
+  const cutoff = today();
+  const periods = {};
+  for (const b of [1, 2, 3, 4, 5]) {
+    const id = "TANGGAL_UPDATE_BLOK" + b;
+    const latest = logs.reduce(
+      (v, x) => (+x.id[2] === b && x.date <= cutoff && x.date > v ? x.date : v),
+      "",
+    );
+    const max = latest || (db.date < cutoff ? db.date : cutoff);
+    const stored = db.prefs?.[id]?.date;
+    const saved = stored && stored <= max ? stored : null;
+    const draftDate = proposed[b] === undefined ? saved : proposed[b];
+    const selected = draftDate && draftDate <= max ? draftDate : null;
+    periods[b] = {
+      b,
+      id,
+      max,
+      at: selected || max,
+      saved,
+      selected,
+      hasLogs: !!latest,
+    };
+  }
+  const ref = Object.values(periods)
+    .filter((p) => block === "Semua" || block.includes(String(p.b)))
+    .map((p) => p.at)
+    .sort()
+    .at(-1);
+  const missing = [];
+  const alerts = db.alerts || [];
+  const unread = alerts.filter((a) => !a.read);
+  async function markRead(list) {
+    if (lock.current) return;
+    lock.current = true;
+    saving(true);
+    try {
+      await sync({ kind: "read", ids: list.map((a) => a.key) });
+    } finally {
+      lock.current = false;
+      saving(false);
+    }
+  }
+  function flag(x) {
+    const alert = alerts.find((a) => a.id === x.id);
+    return (
+      <>
+        {alert && (
+          <small className="alert-flag" style={{ fontWeight: 700, whiteSpace: "normal" }}>
+            ⚠ Limit aktual {alert.trigger} · {alert.read ? "Dibaca" : "Baru"}
+          </small>
+        )}
+        {(x.eConflict || x.nConflict) && (
+          <small className="warning-flag" style={{ whiteSpace: "normal" }}>
+            Cek riwayat · memakai nilai blok
+          </small>
+        )}
+      </>
+    );
+  }
+  const first = +ref.slice(0, 4) + offset;
+  const years = Array.from({ length: 10 }, (_, i) => first + i);
+  async function saveDate(b) {
+    const { id, selected, max } = periods[b];
+    if (lock.current || !validReference(selected) || selected > max) return;
+    lock.current = true;
+    saving(true);
+    try {
+      if (await sync({ kind: "plan", id, options: { date: selected } })) {
+        propose((old) => ({ ...old, [b]: undefined }));
+      }
+    } finally {
+      lock.current = false;
+      saving(false);
+    }
+  }
+
+  const settings = { ...db.prefs, ...draft };
+  async function persist() {
+    if (lock.current) return;
+    lock.current = true;
+    saving(true);
+    const id = u.id;
+    const ok = await sync({ kind: "plan", id, options: settings[id] || {} });
+    if (ok) {
+      const rest = { ...draft };
+      delete rest[id];
+      write(rest);
+      notify(id + " tersimpan online");
+    }
+    lock.current = false;
+    saving(false);
+  }
+  const rows = db.units
+    .map((unit) => {
+      const { at, selected, max } = periods[unit.id[2]];
+      const historical = at < max;
+      const h = snapshot(unit, actualReadings, db.date, at),
+        opt = settings[unit.id] || {};
+      const records = actualReadings.filter(
+        (x) => x.id === unit.id && x.date <= cutoff,
+      );
+      if (
+        historical &&
+        records.length &&
+        (!h.sourceDate ||
+          (unit.dual && !h.nosDate && records.some((r) => r.n != null)))
+      ) {
+        missing.push(unit.id);
+        return null;
+      }
+      const u = {
+        ...h,
+        ...opt,
+        ...unit,
+        ...(historical
+          ? { e: h.e, n: h.n, eConflict: false, nConflict: false }
+          : {}),
+        date: selected || h.sourceDate || at,
+        sourceDate: !historical && unit.eConflict ? null : h.sourceDate,
+        nosDate: !historical && unit.nConflict ? null : h.nosDate,
+        rate: opt.rate ?? h.avg ?? 16,
+        starts: opt.starts ?? 0.5,
+      };
+      if (
+        u.stage === stages(u, u.all).length - 1 &&
+        u.e < u.seq &&
+        (!u.dual || u.n < u.nseq)
+      ) {
+        u.stage = null;
+        u.resetStage = true;
+      }
+      const list = plan(u, first + 10 + "-01-01"),
+        next = list[0],
+        left = next.date
+          ? Math.round((Date.parse(next.date) - Date.parse(u.date)) / day)
+          : Infinity;
+      const mismatch =
+        u.dual &&
+        u.stage == null &&
+        next.days !== 0 &&
+        stages(u, u.all).find(
+          (s) => s.e != null && s.n != null && u.e > s.e !== u.n > s.n,
+        );
+      return { ...u, list, next, left, mismatch };
+    })
+    .filter(Boolean)
+    .sort((a, b) => a.left - b.left || a.id.localeCompare(b.id));
+  const pool = rows.filter(
+    (u) =>
+      (block === "Semua" || block.includes(u.id[2])) &&
+      u.id.includes(query.toUpperCase()),
+  );
+  const checks = [
+    () => true,
+    (u) => u.left <= 0,
+    (u) => u.left > 0 && u.left <= 90,
+    (u) => u.next.driver.includes("NOS"),
+  ];
+  const visible = pool.filter(checks[status]);
+  const u = visible.find((x) => x.id === selected) || visible[0];
+  function edit(p) {
+    notify("");
+    write({ ...draft, [u.id]: { ...settings[u.id], ...p } });
+  }
+  const current = db.units.find((x) => x.id === entry) || db.units[0];
+  async function saveBatch(rows) {
+    if (lock.current) return false;
+    lock.current = true;
+    saving(true);
+    try {
+      return await sync({ kind: "batch", rows });
+    } finally {
+      lock.current = false;
+      saving(false);
+    }
+  }
+  async function add(r) {
+    const issue = validateLogBatch([r], db.units, logs);
+    if (issue) return alert(issue);
+
+    if (lock.current) return;
+    lock.current = true;
+    saving(true);
+    const ok = await sync(r);
+    lock.current = false;
+    saving(false);
+    if (!ok) return;
+    filter("Semua");
+    show(0);
+    search("");
+    select(r.id);
+    open("");
+  }
+  const inRange = (s) => s.date && years.includes(+s.date.slice(0, 4));
+  function csv() {
+    const data = [
+      [
+        "Unit",
+        "Tanggal Update",
+        "Tanggal input EOH",
+        "Tanggal input NOS",
+        "Hari menuju OH",
+        "Hari pelaksanaan",
+        "EOH",
+        "NOS",
+        "EOH/hari",
+        "NOS/hari",
+        "Urutan",
+        "Inspeksi",
+        "Target EOH",
+        "Target NOS",
+        "Durasi OH (hari)",
+        "Operasi kembali",
+        "Tanggal EOH",
+        "Tanggal NOS",
+        "Pemicu",
+        "Mulai OH",
+        "Selesai OH",
+        "Rentang OH",
+      ],
+    ];
+    visible.forEach((x) =>
+      (matrix ? x.list.filter(inRange) : x.list.slice(0, 3)).forEach((s, i) =>
+        data.push([
+          x.id,
+          x.date,
+          x.sourceDate || "Master",
+          x.dual ? x.nosDate || "Master" : "",
+          Number.isFinite(s.days) ? s.days.toFixed(3) : "",
+          s.date ? weekday(s.date) : "",
+          x.e,
+          x.n,
+          s.rate,
+          x.dual ? s.starts : null,
+          i + 1,
+          s.label,
+          s.e,
+          s.n,
+          s.duration,
+          s.resumeDate,
+          s.eDate,
+          s.nDate,
+          s.driver,
+          s.date,
+          ohEnd(s),
+          ohRange(s),
+        ]),
+      ),
+    );
+    save(
+      matrix ? "OH-" + first + "-" + (first + 9) + ".csv" : "Jadwal-OH.csv",
+      "\ufeff" + data.map((r) => r.join(";")).join("\r\n"),
+    );
+  }
+  return (
+    <>
+      <style>{`
+        .blockDates{display:grid;width:100%;grid-template-columns:repeat(auto-fit,minmax(min(100%,195px),1fr));gap:14px}
+        .blockDates label{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+        .blockDates small{font-size:12px;color:var(--muted);font-weight:400}
+        .blockDates input{color:var(--blue);background:var(--soft);width:100%;font-size:14px;min-width:0;padding:7px;margin-bottom:4px}
+        .blockDates .actions{gap:5px;margin-top:8px}
+        .blockDates .actions button{font-size:12px;padding:6px 8px;flex:1}
+        .step .line b{white-space:normal;text-align:right}
+        .calendar table{table-layout:fixed;min-width:1050px}
+        .calendar th,.calendar td{width:auto;min-width:0;padding:5px 4px;font-size:13px;text-align:center}
+        .calendar th:first-child,.calendar td:first-child{width:154px;text-align:left;padding:6px 8px;white-space:normal}
+        .calendar td{height:52px}
+        .calendar th small,.calendar td:first-child small{font-size:11px;line-height:1.25}
+        .calendar .event{align-items:center;justify-content:center;gap:1px;padding:5px 1px;font-size:12px;white-space:normal;line-height:1.25}
+        .calendar .event span{font-size:10.5px;white-space:normal}
+        .calendar td:first-child button{font-size:13px}
+        @media(max-width:600px){.calendar th:first-child,.calendar td:first-child{width:120px}}
+      `}</style>
+      <style>{`header .wrap.line{height:auto;min-height:68px;flex-wrap:wrap;padding:10px 0;gap:8px}header .actions{flex-wrap:wrap;gap:6px}@media(max-width:560px){header button{padding:8px;font-size:13px}}`}</style>
+      <header>
+        <div className="wrap line">
+          <div className="brand">
+            <span>
+              <Activity />
+            </span>{" "}
+            Muara Tawar <i /> <small>Perencanaan Pemeliharaan</small>
+          </div>
+          <div className="actions">
+            <ThemeToggle dark={dark} onToggle={toggleTheme} />
+            <button
+              aria-label={"Notifikasi, " + unread.length + " belum dibaca"}
+              title="Notifikasi batas operasi"
+              onClick={() => open("alerts")}
+            >
+              <Bell />
+              {unread.length > 0 && (
+                <b
+                  style={{
+                    background: "#bd3125",
+                    color: "white",
+                    borderRadius: 20,
+                    padding: "2px 7px",
+                  }}
+                >
+                  {unread.length}
+                </b>
+              )}
+            </button>
+            <button onClick={() => open("history")}>
+              <History /> Riwayat ({logs.length})
+            </button>
+            <button onClick={logout}>Keluar</button>
+          </div>
+        </div>
+      </header>
+      <main className="wrap">
+        <div className="line intro">
+          <div>
+            <div className="kicker">
+              <b style={{ background: error ? "#ce472c" : undefined }} />{" "}
+              {error || db.mode + " · " + saved + " WIB · setiap 10 detik"}
+            </div>
+            <h1>Jadwal Overhaul</h1>
+          </div>
+          <div className="actions">
+            <button onClick={csv}>
+              <Download /> Ekspor CSV
+            </button>
+            <button
+              className="primary"
+              onClick={() => {
+                choose(u?.id || db.units[0].id);
+                open("input");
+              }}
+            >
+              <Plus /> Input EOH
+            </button>
+          </div>
+        </div>
+        {!db.ready && (
+          <p className="note">
+            Tambahkan tab ASUMSI dengan header Unit, Konfigurasi, Waktu untuk
+            menyimpan pengaturan antarperangkat.
+          </p>
+        )}
+        <section className="box datebar">
+          <div
+            className="line"
+            style={{ width: "100%", flexWrap: "wrap", gap: 8 }}
+          >
+            <strong style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <CalendarDays /> Tanggal Update per blok
+            </strong>
+            <small>
+              Otomatis mengikuti data terbaru · Simpan untuk menetapkan tanggal
+            </small>
+          </div>
+          <div className="blockDates">
+            {Object.values(periods).map(
+              ({ b, max, at, selected, saved, hasLogs }) => (
+                <div key={b}>
+                  <label htmlFor={"asof" + b}>
+                    Blok {b}{" "}
+                    <small>
+                      {selected !== saved
+                        ? "Pratinjau"
+                        : selected
+                          ? "Tetap"
+                          : "Otomatis"}
+                    </small>
+                  </label>
+                  <input
+                    id={"asof" + b}
+                    type="date"
+                    min="2000-01-01"
+                    max={max}
+                    value={at}
+                    disabled={busy}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (!v || (validReference(v) && v <= max))
+                        propose({ ...proposed, [b]: v || null });
+                    }}
+                  />
+                  <small>
+                    {hasLogs ? "Terbaru" : "Master"} · {date(max)}
+                  </small>
+                  <div className="actions">
+                    <button
+                      disabled={busy || !selected}
+                      onClick={() => propose({ ...proposed, [b]: null })}
+                    >
+                      Otomatis
+                    </button>
+                    <button
+                      className="primary"
+                      disabled={busy || selected === saved}
+                      onClick={() => saveDate(b)}
+                    >
+                      Simpan
+                    </button>
+                  </div>
+                </div>
+              ),
+            )}
+          </div>
+          <div className="refnote">
+            Proyeksi menggunakan catatan terakhir hingga tanggal pilihan.
+            Lonceng dan peringatan limit tetap mengikuti kondisi terbaru.
+            {missing.length > 0 && (
+              <b>
+                {" "}
+                Belum ada data pada tanggal pilihan untuk {missing.join(", ")}.
+                Proyeksi unit ini tidak ditampilkan.
+              </b>
+            )}
+            {db.syncError && <b role="alert"> {db.syncError}</b>}
+            {db.alertError && <b role="alert"> {db.alertError}</b>}
+          </div>
+        </section>
+        <section className="stats">
+          {[
+            "Total unit",
+            "Jatuh tempo / lewat",
+            "Dalam 90 hari",
+            "Dipicu NOS",
+          ].map((label, i) => {
+            const Icon = [Gauge, TriangleAlert, CalendarDays, Timer][i];
+            return (
+              <button
+                key={i}
+                className={"stat s" + i + (status === i ? " active" : "")}
+                onClick={() => show(status === i ? 0 : i)}
+              >
+                <span>
+                  <Icon />
+                </span>
+                <div>
+                  {label}
+                  <strong>{pool.filter(checks[i]).length}</strong>
+                </div>
+              </button>
+            );
+          })}
+        </section>
+        <nav className="line period">
+          <div className="tabs">
+            <button
+              className={matrix ? "chosen" : ""}
+              onClick={() => view(true)}
+            >
+              <CalendarDays /> Rencana 10 tahun
+            </button>
+            <button
+              className={!matrix ? "chosen" : ""}
+              onClick={() => {
+                view(false);
+                inspect(false);
+              }}
+            >
+              Monitor unit
+            </button>
+          </div>
+          {matrix && (
+            <div className="actions">
+              <button
+                aria-label="Mundur satu tahun"
+                disabled={offset <= 0}
+                onClick={() => shift(offset - 1)}
+              >
+                ‹
+              </button>
+              <strong>
+                {first} – {first + 9}
+              </strong>
+              <button
+                aria-label="Maju satu tahun"
+                disabled={offset >= 10}
+                onClick={() => shift(offset + 1)}
+              >
+                ›
+              </button>
+            </div>
+          )}
+        </nav>
+        <div className={matrix ? "annual" : "layout"}>
+          <section className="box table">
+            <div className="line tools">
+              <div className="tabs">
+                {["Semua", "1–2", "3–4", "5"].map((b) => (
+                  <button
+                    key={b}
+                    className={block === b ? "chosen" : ""}
+                    onClick={() => {
+                      filter(b);
+                      show(0);
+                    }}
+                  >
+                    {b === "Semua" ? b : "Blok " + b}
+                  </button>
+                ))}
+              </div>
+              <label className="search">
+                <Search />
+                <input
+                  placeholder="Cari unit"
+                  value={query}
+                  onChange={(e) => search(e.target.value)}
+                />
+              </label>
+            </div>
+            {matrix ? (
+              <>
+                <div className="scroll calendar">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Unit / OH terdekat</th>
+                        {years.map((y) => (
+                          <th key={y}>
+                            {y}
+                            <small>
+                              {visible.reduce(
+                                (n, x) =>
+                                  n +
+                                  x.list.filter((s) =>
+                                    s.date?.startsWith(String(y)),
+                                  ).length,
+                                0,
+                              )}{" "}
+                              inspeksi
+                            </small>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visible
+                        .slice()
+                        .sort((a, b) => a.id.localeCompare(b.id))
+                        .map((x) => {
+                          const pick = () => {
+                            select(x.id);
+                            inspect(true);
+                            notify("");
+                          };
+                          return (
+                            <tr key={x.id} onClick={pick}>
+                              <td>
+                                <button>
+                                  {x.id} <Settings2 />
+                                </button>
+                                {flag(x)}
+                                <small className={x.left <= 0 ? "warn" : ""}>
+                                  {x.next.label} · {ohRange(x.next)}
+                                </small>
+                                <small>
+                                  {x.next.days === 0
+                                    ? "Batas tercapai"
+                                    : x.next.date
+                                      ? weekday(x.next.date) +
+                                        " · " +
+                                        fmt(x.next.days) +
+                                        " hari"
+                                      : "Periksa laju"}
+                                </small>
+                                {draft[x.id] && (
+                                  <small className="warn">Draf asumsi</small>
+                                )}
+                              </td>
+                              {years.map((y) => {
+                                const events = x.list.filter((s) =>
+                                  s.date?.startsWith(String(y)),
+                                );
+                                return (
+                                  <td key={y}>
+                                    {events.length ? (
+                                      events.map((s, i) => (
+                                        <button
+                                          key={i}
+                                          className={
+                                            "event " +
+                                            (s.major
+                                              ? "big"
+                                              : s.label === "B"
+                                                ? "mid"
+                                                : "")
+                                          }
+                                        >
+                                          <strong>{s.label}</strong>
+                                          <span>
+                                            {ohRange(s, true)} · {s.driver}
+                                          </span>
+                                        </button>
+                                      ))
+                                    ) : (
+                                      <span className="blank">—</span>
+                                    )}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                  {!visible.length && <p>Tidak ada unit yang cocok.</p>}
+                </div>
+                <p>
+                  Klik unit untuk mengatur tahapan. Tanda — berarti tidak ada
+                  jadwal terhitung pada tahun itu. Proyeksi setelah batas
+                  tercapai mengasumsikan OH pada tanggal acuan. Verifikasi
+                  riwayat sebelum menetapkan jadwal.
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        {[
+                          "Unit",
+                          "EOH / NOS",
+                          "Menuju batas C¹",
+                          "OH berikut",
+                          "Estimasi",
+                          "",
+                        ].map((t) => (
+                          <th key={t}>{t}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {visible.map((x) => {
+                        const p =
+                          Math.max(x.e / x.limit, x.dual ? x.n / x.nlimit : 0) *
+                          100;
+                        return (
+                          <tr
+                            key={x.id}
+                            className={x === u ? "focus" : ""}
+                            onClick={() => select(x.id)}
+                          >
+                            <td>
+                              <button>{x.id}</button>
+                              {flag(x)}
+                            </td>
+                            <td>
+                              {fmt(x.e)}
+                              <small>
+                                {x.sourceDate ? date(x.sourceDate) : "Blok"}
+                              </small>
+                              <small>{x.dual ? fmt(x.n) + " NOS" : "—"}</small>
+                            </td>
+                            <td>
+                              <div className="progress">
+                                <div>
+                                  <i
+                                    style={{
+                                      width: Math.min(100, p) + "%",
+                                      background:
+                                        p >= 100
+                                          ? "#d94a38"
+                                          : p >= 80
+                                            ? "#e4a122"
+                                            : "#079386",
+                                    }}
+                                  />
+                                </div>
+                                {fmt(Math.floor(p * 100) / 100)}%
+                              </div>
+                            </td>
+                            <td>
+                              <em
+                                className={
+                                  alerts.some((a) => a.id === x.id)
+                                    ? "red"
+                                    : "green"
+                                }
+                              >
+                                {x.next.label}
+                              </em>
+                              <small>
+                                {x.next.driver}
+                                {x.mismatch ? " · Cek tahap" : ""}
+                              </small>
+                            </td>
+                            <td>
+                              {x.next.days === 0 && (
+                                <small className="warn">Batas tercapai</small>
+                              )}
+                              {ohRange(x.next)}
+                              {x.next.date && x.next.days > 0 && (
+                                <small>{weekday(x.next.date)}</small>
+                              )}
+                              <small className={x.left <= 0 ? "warn" : ""}>
+                                {x.next.days === 0
+                                  ? "Perlu ditinjau"
+                                  : isFinite(x.left)
+                                    ? fmt(x.next.days) + " hari dari acuan"
+                                    : "Periksa laju"}
+                              </small>
+                            </td>
+                            <td>
+                              <ChevronRight />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {!visible.length && <p>Tidak ada unit yang cocok.</p>}
+                </div>
+                <p>
+                  ¹ Persentase tertinggi terhadap limit EOH atau NOS. Klik unit
+                  untuk menyesuaikan proyeksi.
+                </p>
+              </>
+            )}
+          </section>
+          {u && (!matrix || detail) && (
+            <div className={matrix ? "overlay phaseOverlay" : "panel"}>
+              <aside className="box">
+                <div className="line">
+                  <h2>{u.id}</h2>
+                  {matrix && (
+                    <button onClick={() => inspect(false)} aria-label="Tutup">
+                      <X />
+                    </button>
+                  )}
+                  <span className="chip">Blok {u.id[2]}</span>
+                </div>
+                <div className="sub">
+                  Tanggal Update {date(u.date)} · {fmt(u.e)} EOH{" "}
+                  {u.dual && " / " + fmt(u.n) + " NOS"}
+                  <div>
+                    {u.resetStage && (
+                      <small>
+                        Tahap manual terakhir diabaikan karena nilai masih di
+                        bawah urutan pertama.
+                      </small>
+                    )}
+                    EOH dari {u.sourceDate ? date(u.sourceDate) : "master"}
+                    {u.dual &&
+                      " · NOS dari " + (u.nosDate ? date(u.nosDate) : "master")}
+                  </div>
+                </div>
+                <div className="calc">
+                  <strong>
+                    {u.next.label} ·{" "}
+                    {u.next.days === 0
+                      ? "Batas tercapai · " + ohRange(u.next)
+                      : u.next.date
+                        ? ohRange(u.next)
+                        : "Periksa laju"}
+                  </strong>
+                  {[
+                    [u.e, u.next.e, u.next.rate, "EOH"],
+                    [u.n, u.next.n, u.next.starts, "NOS"],
+                  ].map(([v, t, r, label]) =>
+                    t == null ? null : (
+                      <div key={label}>
+                        {label} · {fmt(t)} − {fmt(v)} = {fmt(t - v)}
+                        {t <= v
+                          ? " (tercapai)"
+                          : r > 0
+                            ? " → " + fmt((t - v) / r) + " hari"
+                            : " · laju nol"}
+                      </div>
+                    ),
+                  )}
+                </div>
+                {(() => {
+                  const x = comparisons.find(
+                    (r) => r.id === u.id && r.date <= u.date,
+                  );
+                  if (!x) return null;
+                  return (
+                    <div className="note">
+                      <strong>Riwayat {date(x.date)}</strong>
+                      <div>
+                        EOH kumulatif {fmt(x.ec)}
+                        {u.dual && " · NOS kumulatif " + fmt(x.nc)}
+                      </div>
+                      {x.prev && (
+                        <div>
+                          Sejak {date(x.prev.date)} ({x.days} hari) ·{" "}
+                          {fmt(x.epd)} EOH/hari{" "}
+                          {u.dual && " · " + fmt(x.npd) + " NOS/hari"}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+                <h3>
+                  <Settings2 /> Asumsi dasar
+                </h3>
+                <div className="fields">
+                  <label>
+                    EOH / hari
+                    <Rate
+                      key={u.id + u.date}
+                      value={u.rate}
+                      onChange={(rate) => edit({ rate })}
+                    />
+                  </label>
+                  {u.dual && (
+                    <label>
+                      NOS / hari
+                      <Rate
+                        key={u.id + u.date}
+                        value={u.starts}
+                        onChange={(starts) => edit({ starts })}
+                      />
+                    </label>
+                  )}
+                </div>
+                <div className="sub">
+                  {settings[u.id]?.rate != null
+                    ? "EOH manual"
+                    : u.avg != null
+                      ? "Rerata EOH riwayat ≤ 90 hari"
+                      : "Asumsi awal 16 EOH/hari"}
+                  {u.dual && settings[u.id]?.starts == null
+                    ? " · 0,5 NOS/hari"
+                    : ""}
+                </div>
+                {u.mismatch && (
+                  <div className="note warn">
+                    Periksa tahap {fmt(u.mismatch.e)} EOH / {fmt(u.mismatch.n)}{" "}
+                    NOS. Salah satu counter sudah melewatinya. Jika OH belum
+                    dikerjakan, pilih tahap itu di bawah.
+                  </div>
+                )}
+                <label>
+                  Tahap berikutnya
+                  <select
+                    value={u.stage ?? ""}
+                    onChange={(e) =>
+                      edit({
+                        stage: e.target.value === "" ? null : +e.target.value,
+                      })
+                    }
+                  >
+                    <option value="">Otomatis dari counter</option>
+                    {stages(u, u.all).map((s, i) => (
+                      <option value={i} key={i}>
+                        {s.label} · {fmt(s.e)} EOH
+                        {u.dual ? " / " + fmt(s.n) + " NOS" : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={!!u.all}
+                    onChange={(e) =>
+                      edit({ all: e.target.checked, stage: null })
+                    }
+                  />{" "}
+                  Semua kelipatan sebelum limit
+                </label>
+                <h3>
+                  <Settings2 /> Laju dan durasi per tahap
+                </h3>
+                <p>
+                  Durasi OH menggeser jadwal tahap berikutnya. Kosongkan Hari OH
+                  untuk memakai durasi bawaan atau isi 0 untuk tanpa jeda. Nilai
+                  berlaku lagi pada siklus berikutnya.
+                </p>
+                {!u.dual && u.id.startsWith("GT") && (
+                  <p className="note">
+                    Durasi bawaan A1, B dan A2 masing-masing 3 hari. Tipe C 45
+                    hari.
+                  </p>
+                )}
+                <div className="phasegrid">
+                  <b>Tahap</b>
+                  <b>EOH/hari</b>
+                  <b>NOS/hari</b>
+                  <b>Hari OH</b>
+                  {stages(u, u.all).map((s, i) => {
+                    const k = s.major ? "major" : String(i),
+                      cfg = u.phases?.[k] || {};
+                    return (
+                      <React.Fragment key={k}>
+                        <strong>
+                          {s.label}
+                          <small>
+                            {fmt(s.e)}
+                            {u.dual ? " / " + fmt(s.n) : ""}
+                          </small>
+                        </strong>
+                        {["rate", "starts", "duration"].map((f) =>
+                          (f === "starts" && s.n == null) ||
+                          (f === "rate" && s.e == null) ? (
+                            <span key={f}>—</span>
+                          ) : (
+                            <input
+                              key={f}
+                              type="number"
+                              step="any"
+                              min="0"
+                              aria-label={s.label + " " + f}
+                              placeholder={
+                                f === "duration"
+                                  ? String(s.defaultDays)
+                                  : String(
+                                      +(
+                                        f === "rate" ? u.rate : u.starts
+                                      ).toFixed(3),
+                                    )
+                              }
+                              value={cfg[f] ?? ""}
+                              title={
+                                f === "duration"
+                                  ? "Bawaan " + s.defaultDays + " hari"
+                                  : undefined
+                              }
+                              onChange={(ev) =>
+                                edit({
+                                  phases: {
+                                    ...u.phases,
+                                    [k]: {
+                                      ...cfg,
+                                      [f]:
+                                        ev.target.value === ""
+                                          ? null
+                                          : Math.max(0, +ev.target.value),
+                                    },
+                                  },
+                                })
+                              }
+                            />
+                          ),
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
+                </div>
+                <button
+                  className="primary commit"
+                  disabled={busy || !draft[u.id]}
+                  onClick={persist}
+                >
+                  {busy
+                    ? "Menyimpan…"
+                    : draft[u.id]
+                      ? "Simpan asumsi online"
+                      : notice.startsWith(u.id)
+                        ? notice
+                        : "Asumsi tersinkron"}
+                </button>
+                <h3>
+                  <CalendarDays />{" "}
+                  {matrix
+                    ? "Rincian proyeksi hingga " + (first + 9)
+                    : "Tiga inspeksi berikutnya"}
+                </h3>
+                {(matrix
+                  ? u.list.filter(
+                      (s, i) =>
+                        i === 0 || (s.date && s.date.slice(0, 4) <= first + 9),
+                    )
+                  : u.list.slice(0, 3)
+                ).map((s, i) => (
+                  <div key={i} className="step">
+                    <div className="line">
+                      <strong>{s.label}</strong>
+                      <b>
+                        {s.days === 0 && "Batas tercapai · "}
+                        {ohRange(s)}
+                      </b>
+                    </div>
+                    <div className="sub">
+                      {fmt(s.e)} EOH {u.dual && " / " + fmt(s.n) + " NOS"} ·{" "}
+                      {s.driver} · Durasi OH {s.duration} hari
+                      {s.duration > 0 && s.resumeDate && (
+                        <div>
+                          Operasi kembali {weekday(s.resumeDate)},{" "}
+                          {date(s.resumeDate)}
+                        </div>
+                      )}
+                      {Number.isFinite(s.days) && (
+                        <div>{fmt(s.days)} hari dari Tanggal Update</div>
+                      )}
+                      {u.dual && (
+                        <div>
+                          EOH {s.eDate ? date(s.eDate) : "—"} · NOS{" "}
+                          {s.nDate ? date(s.nDate) : "—"}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
+                <div className="note">
+                  {u.next.days === 0
+                    ? "Verifikasi inspeksi dan reset counter. Jadwal lanjutan mengasumsikan OH pada tanggal acuan. "
+                    : " "}
+                  Mode otomatis menganggap tahap yang terlewati sudah selesai,
+                  kecuali C/Major/OM.{" "}
+                  {u.dual &&
+                    "EOH atau NOS yang lebih dulu tercapai menentukan jadwal. "}
+                </div>
+                <button
+                  className="link"
+                  onClick={() => write({ ...draft, [u.id]: {} })}
+                >
+                  Pulihkan asumsi unit
+                </button>
+              </aside>
+            </div>
+          )}
+        </div>
+      </main>
+      {modal === "alerts" && (
+        <div
+          className="overlay"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") open("");
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label="Notifikasi limit"
+            className="box dialog"
+            style={{ overflowY: "auto", maxHeight: "85vh" }}
+          >
+            <div className="line">
+              <h2>Notifikasi limit</h2>
+              <button autoFocus aria-label="Tutup" onClick={() => open("")}>
+                <X />
+              </button>
+            </div>
+            <p>
+              {alerts.length} unit mencapai limit · {unread.length} belum dibaca
+            </p>
+            {db.alertError ? (
+              <p role="alert">{db.alertError}</p>
+            ) : (
+              unread.length > 0 && (
+                <button disabled={busy} onClick={() => markRead(unread)}>
+                  Tandai semua dibaca
+                </button>
+              )
+            )}
+            {!alerts.length && (
+              <p>Semua unit masih di bawah limit EOH dan NOS.</p>
+            )}
+            {alerts.map((a) => {
+              const x = db.units.find((x) => x.id === a.id);
+              return (
+                <article
+                  key={a.key}
+                  className="alert-item"
+                >
+                  <div className="line">
+                    <strong className="alert-title">
+                      {a.id} · Limit {a.trigger}
+                    </strong>
+                    <b>{a.read ? "Sudah dibaca" : "Baru"}</b>
+                  </div>
+                  <p>
+                    EOH {fmt(x.e)} / {fmt(x.limit)}{" "}
+                    {x.dual && " · NOS " + fmt(x.n) + " / " + fmt(x.nlimit)}
+                  </p>
+                  <small>
+                    {new Date(a.started).toLocaleString("id-ID", {
+                      timeZone: "Asia/Jakarta",
+                    })}{" "}
+                    WIB
+                  </small>
+                  <div className="actions" style={{ marginTop: 10 }}>
+                    {!a.read && (
+                      <button
+                        disabled={busy || !!db.alertError}
+                        onClick={() => markRead([a])}
+                      >
+                        Tandai dibaca
+                      </button>
+                    )}
+                    <button
+                      onClick={() => {
+                        if (missing.includes(x.id))
+                          propose({ ...proposed, [x.id[2]]: null });
+                        filter("Semua");
+                        search("");
+                        show(0);
+                        select(x.id);
+                        inspect(true);
+                        open("");
+                      }}
+                    >
+                      Lihat unit
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+            <p>
+              Status baca berlaku untuk seluruh tim. Peringatan hilang saat
+              nilai kembali di bawah limit.
+            </p>
+          </section>
+        </div>
+      )}
+      {modal && modal !== "alerts" && (
+        <div className="overlay">
+          <section
+            className="box dialog"
+            style={
+              modal === "history" ? { width: "min(1480px,96vw)" } : undefined
+            }
+          >
+            <div className="line">
+              <h2>{modal === "input" ? "Input EOH" : "Riwayat EOH dan NOS"}</h2>
+              <button aria-label="Tutup" onClick={() => open("")}>
+                <X />
+              </button>
+            </div>
+            {modal === "input" ? (
+              <CounterForm
+                db={db}
+                current={current}
+                choose={choose}
+                submit={add}
+                busy={busy}
+                initial={
+                  !logs.some(
+                    (x) =>
+                      x.id === current.id &&
+                      x.date === periods[current.id[2]].max,
+                  )
+                    ? periods[current.id[2]].max
+                    : today()
+                }
+              />
+            ) : (
+              <HistoryView db={db} busy={busy} saveBatch={saveBatch} />
+            )}
+          </section>
+        </div>
+      )}
+    </>
+  );
+}
+createRoot(document.getElementById("root")).render(<App />);

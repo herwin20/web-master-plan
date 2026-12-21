@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Jadwal Overhaul · Muara Tawar</title>
+    <script>
+      let theme;
+      try {
+        theme = localStorage.getItem("mt-theme");
+      } catch {}
+      const dark =
+        theme === "dark" ||
+        (theme !== "light" &&
+          window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+      document.documentElement.classList.toggle("dark", !!dark);
+      document.documentElement.style.colorScheme = dark ? "dark" : "light";
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/main.jsx"></script>
+  </body>
+</html>
