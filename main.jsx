@@ -25,8 +25,11 @@ import {
   LoaderCircle,
   ArrowRight,
   ShieldCheck,
+  BookOpen,
 } from "lucide-react";
 import { today, plan, snapshot, validReference, stages, day } from "./model";
+import { driver } from "driver.js";
+import "driver.js/dist/driver.css";
 import "@fontsource-variable/plus-jakarta-sans";
 import "./style.css";
 import "./login.css";
@@ -105,6 +108,92 @@ function meetingDate(ohDate, value, unit) {
       .slice(0, 10);
   }
   return shiftMonths(ohDate, -value);
+}
+function googleCalendarUrl({ title, dateStr, details }) {
+  if (!dateStr) return "#";
+  const start = dateStr.replaceAll("-", "");
+  const end = new Date(Date.parse(dateStr) + day)
+    .toISOString()
+    .slice(0, 10)
+    .replaceAll("-", "");
+  const params = new URLSearchParams({
+    action: "TEMPLATE",
+    text: title,
+    dates: start + "/" + end,
+    details: details || "",
+  });
+  return "https://calendar.google.com/calendar/render?" + params.toString();
+}
+function downloadMeetingsIcs(rows, filename) {
+  if (!rows.length) return;
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, "")
+    .replace(/\.\d+Z$/, "Z");
+  const esc = (s) =>
+    String(s || "")
+      .replace(/\\/g, "\\\\")
+      .replace(/;/g, "\\;")
+      .replace(/,/g, "\\,")
+      .replace(/\n/g, "\\n");
+  const events = [];
+  rows.forEach(({ unit: x, step: s, cfg }) => {
+    MEETING_STAGES.forEach((m) => {
+      const d = meetingDate(s.date, cfg[m.key], m.unit);
+      if (!d) return;
+      const start = d.replaceAll("-", "");
+      const end = new Date(Date.parse(d) + day)
+        .toISOString()
+        .slice(0, 10)
+        .replaceAll("-", "");
+      events.push(
+        [
+          "BEGIN:VEVENT",
+          "UID:" + x.id + "-" + s.label + "-" + s.date + "-" + m.key + "@eoh-planner",
+          "DTSTAMP:" + stamp,
+          "DTSTART;VALUE=DATE:" + start,
+          "DTEND;VALUE=DATE:" + end,
+          "SUMMARY:" + esc("Rapat " + m.label + " " + x.id + " (" + s.label + ")"),
+          "DESCRIPTION:" +
+            esc(
+              "Persiapan Overhaul " +
+                x.id +
+                " (" +
+                s.label +
+                ")\nJadwal OH: " +
+                ohRange(s) +
+                "\nTahap rapat: " +
+                m.label +
+                " (H-" +
+                cfg[m.key] +
+                " " +
+                m.unitLabel +
+                ")",
+            ),
+          "END:VEVENT",
+        ].join("\r\n"),
+      );
+    });
+  });
+  const ics = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//EOH Planner//Jadwal Rapat//ID",
+    "CALSCALE:GREGORIAN",
+    ...events,
+    "END:VCALENDAR",
+  ].join("\r\n");
+  save(filename, ics);
+}
+function normalizeWaPhone(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (!digits) return "";
+  const normalized = digits.startsWith("0")
+    ? "62" + digits.slice(1)
+    : digits.startsWith("8")
+      ? "62" + digits
+      : digits;
+  return normalized.length >= 9 && normalized.length <= 15 ? normalized : "";
 }
 function buildWaBroadcast(items) {
   if (!items.length) return "";
@@ -1125,6 +1214,9 @@ function App() {
   }
   const [draft, write] = useLocal("draft5", {});
   const [meetingCfg, setMeetingCfg] = useLocal("meeting-cfg", {});
+  const [waContacts, setWaContacts] = useLocal("wa-contacts", []);
+  const [waName, setWaName] = useState("");
+  const [waPhone, setWaPhone] = useState("");
   const [tab, setTab] = useState("matrix"),
     [offset, shift] = useState(1);
   const matrix = tab === "matrix";
@@ -1749,6 +1841,146 @@ function App() {
       alert("Gagal menyalin otomatis. Gunakan tombol Buka WhatsApp.");
     }
   }
+  function addWaContact() {
+    const phone = normalizeWaPhone(waPhone);
+    if (!phone) {
+      alert("Masukkan nomor WhatsApp yang valid (contoh: 081234567890).");
+      return;
+    }
+    if (waContacts.some((c) => c.phone === phone)) {
+      alert("Nomor WhatsApp sudah ada di daftar.");
+      return;
+    }
+    setWaContacts([
+      ...waContacts,
+      {
+        id: Date.now() + "-" + Math.random().toString(36).slice(2, 6),
+        name: waName.trim() || "Kontak " + (waContacts.length + 1),
+        phone,
+      },
+    ]);
+    setWaName("");
+    setWaPhone("");
+  }
+  function removeWaContact(id) {
+    setWaContacts(waContacts.filter((c) => c.id !== id));
+  }
+  function startTour() {
+    open("");
+    inspect(false);
+    setTab("matrix");
+    setTimeout(() => {
+      const tour = driver({
+        showProgress: true,
+        animate: true,
+        allowClose: true,
+        nextBtnText: "Lanjut",
+        prevBtnText: "Kembali",
+        doneBtnText: "Selesai",
+        progressText: "{{current}} dari {{total}}",
+        steps: [
+          {
+            popover: {
+              title: "Panduan Jadwal Overhaul",
+              description:
+                "Tur singkat ini menjelaskan cara memantau proyeksi overhaul, menambah pekerjaan susulan, mengelola jadwal rapat R1–P3, dan mengirim pengingat WhatsApp.",
+            },
+          },
+          {
+            element: '[data-tour="period-tabs"]',
+            popover: {
+              title: "1. Tiga Tampilan Utama",
+              description:
+                "Pilih Rencana 10 tahun (matriks tahunan), Monitor unit (3 tahap terdekat + panel detail), atau Jadwal Rapat (perhitungan H-18 bln s/d H-1 mgg, filter tahun, & simpan ke Google Sheet).",
+              side: "bottom",
+              align: "start",
+            },
+          },
+          {
+            element: '[data-tour="datebar"]',
+            popover: {
+              title: "2. Tanggal Update per Blok",
+              description:
+                "Atur tanggal acuan proyeksi per blok. Klik Otomatis untuk mengikuti data terbaru, atau Simpan untuk menetapkan tanggal tetap.",
+              side: "bottom",
+              align: "start",
+            },
+          },
+          {
+            element: '[data-tour="stats"]',
+            popover: {
+              title: "3. Kartu Ringkasan Status",
+              description:
+                "Klik salah satu kartu untuk memfilter unit yang jatuh tempo / lewat, dalam 90 hari, atau dipicu NOS.",
+              side: "bottom",
+              align: "start",
+            },
+          },
+          {
+            element: '[data-tour="tools"]',
+            popover: {
+              title: "4. Filter Blok & Pencarian",
+              description:
+                "Saring unit berdasarkan Blok 1–2, 3–4, 5 atau ketik kode unit pada kolom pencarian.",
+              side: "bottom",
+              align: "start",
+            },
+          },
+          {
+            element: '[data-tour="table"]',
+            popover: {
+              title: "5. Tabel Jadwal & Rincian Unit",
+              description:
+                "Klik baris unit untuk mengatur laju & durasi OH, memperbarui status proyeksi, atau menambah Pekerjaan Susulan beserta durasi harinya.",
+              side: "top",
+              align: "start",
+            },
+          },
+          {
+            element: '[data-tour="input-eoh"]',
+            popover: {
+              title: "6. Input EOH & NOS",
+              description:
+                "Catat pembacaan EOH dan NOS terbaru unit agar jadwal proyeksi otomatis diperbarui.",
+              side: "bottom",
+              align: "end",
+            },
+          },
+          {
+            element: '[data-tour="export-csv"]',
+            popover: {
+              title: "7. Ekspor CSV",
+              description:
+                "Unduh data tabel yang sedang aktif (Rencana 10 tahun, Monitor unit, atau Jadwal Rapat) ke file CSV.",
+              side: "bottom",
+              align: "end",
+            },
+          },
+          {
+            element: '[data-tour="alerts"]',
+            popover: {
+              title: "8. Notifikasi Limit & Broadcast WA",
+              description:
+                "Lihat unit yang mencapai limit dan pengingat rapat ≤ 7 hari. Anda dapat menambah nomor tujuan WhatsApp lalu klik Kirim WA atau Salin teks WA.",
+              side: "bottom",
+              align: "end",
+            },
+          },
+          {
+            element: '[data-tour="history"]',
+            popover: {
+              title: "9. Riwayat EOH & NOS",
+              description:
+                "Buka log historis pembacaan EOH/NOS untuk audit atau koreksi data.",
+              side: "bottom",
+              align: "end",
+            },
+          },
+        ],
+      });
+      tour.drive();
+    }, 60);
+  }
   async function exportMeetingSheet() {
     if (lock.current || !meetingRows.length || !sheetTitle.trim()) return;
     lock.current = true;
@@ -1937,6 +2169,13 @@ function App() {
         .rapat-actions input{min-width:170px}
         .rapat-alert{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;background:var(--soft);border:1px solid var(--blue);border-radius:10px;padding:12px 16px;margin:0 17px 14px}
         .wa-btn{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border-radius:8px;background:#16a34a;color:#fff;font-size:13px;font-weight:600;text-decoration:none}
+        .wa-box{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0}
+        .wa-form{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+        .wa-form input{flex:1;min-width:140px;margin-top:0;padding:7px 10px;font-size:13px}
+        .wa-contacts{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+        .wa-contact-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+        .gcal-link{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:var(--blue);text-decoration:none;margin-top:2px}
+        .gcal-link:hover{text-decoration:underline}
         .calendar th,.calendar td{width:auto;min-width:0;padding:5px 4px;font-size:13px;text-align:center}
         .calendar th:first-child,.calendar td:first-child{width:154px;text-align:left;padding:6px 8px;white-space:normal}
         .calendar td{height:52px}
@@ -1965,6 +2204,7 @@ function App() {
           <div className="actions">
             <ThemeToggle dark={dark} onToggle={toggleTheme} />
             <button
+              data-tour="alerts"
               aria-label={
                 "Notifikasi, " +
                 (unread.length + meetingAlerts.length) +
@@ -1987,7 +2227,10 @@ function App() {
                 </b>
               )}
             </button>
-            <button onClick={() => open("history")}>
+            <button data-tour="tutor" onClick={startTour}>
+              <BookOpen /> Tutor
+            </button>
+            <button data-tour="history" onClick={() => open("history")}>
               <History /> Riwayat ({logs.length})
             </button>
             <button onClick={logout}>Keluar</button>
@@ -2004,10 +2247,11 @@ function App() {
             <h1>Jadwal Overhaul</h1>
           </div>
           <div className="actions">
-            <button onClick={csv}>
+            <button data-tour="export-csv" onClick={csv}>
               <Download /> Ekspor CSV
             </button>
             <button
+              data-tour="input-eoh"
               className="primary"
               onClick={() => {
                 choose(u?.id || db.units[0].id);
@@ -2024,7 +2268,7 @@ function App() {
             menyimpan pengaturan antarperangkat.
           </p>
         )}
-        <section className="box datebar">
+        <section className="box datebar" data-tour="datebar">
           <div
             className="line"
             style={{ width: "100%", flexWrap: "wrap", gap: 8 }}
@@ -2099,7 +2343,7 @@ function App() {
             {db.alertError && <b role="alert"> {db.alertError}</b>}
           </div>
         </section>
-        <section className="stats">
+        <section className="stats" data-tour="stats">
           {[
             "Total unit",
             "Jatuh tempo / lewat",
@@ -2125,7 +2369,7 @@ function App() {
           })}
         </section>
         <nav className="line period">
-          <div className="tabs">
+          <div className="tabs" data-tour="period-tabs">
             <button
               className={tab === "matrix" ? "chosen" : ""}
               onClick={() => setTab("matrix")}
@@ -2174,8 +2418,8 @@ function App() {
           )}
         </nav>
         <div className={tab === "monitor" ? "layout" : "annual"}>
-          <section className="box table">
-            <div className="line tools">
+          <section className="box table" data-tour="table">
+            <div className="line tools" data-tour="tools">
               <div className="tabs">
                 {["Semua", "1–2", "3–4", "5"].map((b) => (
                   <button
@@ -2374,6 +2618,19 @@ function App() {
                       {busy ? "Menyimpan…" : "Simpan ke Google Sheet"}
                     </button>
                     <button
+                      disabled={!meetingRows.length}
+                      onClick={() =>
+                        downloadMeetingsIcs(
+                          meetingRows,
+                          (meetingYear === "Semua"
+                            ? "Jadwal-Rapat-OH"
+                            : "Jadwal-Rapat-OH-" + meetingYear) + ".ics",
+                        )
+                      }
+                    >
+                      <CalendarDays /> Unduh .ics
+                    </button>
+                    <button
                       onClick={() => setShowMeetingCfg((v) => !v)}
                       className={showMeetingCfg ? "primary" : ""}
                     >
@@ -2568,6 +2825,42 @@ function App() {
                                       H-{cfg[m.key]} {m.unitLabel}
                                       {past ? " · Lewat" : soon ? " · Dekat" : ""}
                                     </small>
+                                    {d && (
+                                      <a
+                                        className="gcal-link"
+                                        href={googleCalendarUrl({
+                                          title:
+                                            "Rapat " +
+                                            m.label +
+                                            " " +
+                                            x.id +
+                                            " (" +
+                                            s.label +
+                                            ")",
+                                          dateStr: d,
+                                          details:
+                                            "Persiapan Overhaul " +
+                                            x.id +
+                                            " (" +
+                                            s.label +
+                                            ")\nJadwal OH: " +
+                                            ohRange(s) +
+                                            "\nTahap rapat: " +
+                                            m.label +
+                                            " (H-" +
+                                            cfg[m.key] +
+                                            " " +
+                                            m.unitLabel +
+                                            ")",
+                                        })}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={(e) => e.stopPropagation()}
+                                        title="Tambahkan rapat ini ke Google Calendar"
+                                      >
+                                        + Calendar
+                                      </a>
+                                    )}
                                   </div>
                                 </td>
                               );
@@ -3169,6 +3462,70 @@ function App() {
                 </div>
               )}
             </div>
+            <div className="wa-box">
+              <strong>Daftar Nomor Tujuan WhatsApp</strong>
+              <small style={{ display: "block", color: "var(--muted)" }}>
+                Tambahkan nomor tujuan (format 08… atau 628…) untuk mengirim
+                pengingat rapat langsung ke kontak tertentu.
+              </small>
+              <div className="wa-form">
+                <input
+                  placeholder="Nama / PIC (opsional)"
+                  value={waName}
+                  maxLength={50}
+                  onChange={(e) => setWaName(e.target.value)}
+                />
+                <input
+                  placeholder="Nomor WA (contoh: 081234567890)"
+                  value={waPhone}
+                  maxLength={20}
+                  onChange={(e) => setWaPhone(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") addWaContact();
+                  }}
+                />
+                <button className="primary" onClick={addWaContact}>
+                  <Plus /> Tambah nomor
+                </button>
+              </div>
+              {waContacts.length > 0 && (
+                <div className="wa-contacts">
+                  {waContacts.map((c) => (
+                    <div key={c.id} className="wa-contact-row">
+                      <div>
+                        <strong>{c.name}</strong>{" "}
+                        <small style={{ color: "var(--muted)" }}>
+                          +{c.phone}
+                        </small>
+                      </div>
+                      <div className="rapat-actions">
+                        {meetingAlerts.length > 0 && (
+                          <a
+                            className="wa-btn"
+                            href={
+                              "https://wa.me/" +
+                              c.phone +
+                              "?text=" +
+                              encodeURIComponent(buildWaBroadcast(meetingAlerts))
+                            }
+                            target="_blank"
+                            rel="noopener noreferrer"
+                          >
+                            Kirim WA
+                          </a>
+                        )}
+                        <button
+                          aria-label={"Hapus " + c.name}
+                          onClick={() => removeWaContact(c.id)}
+                        >
+                          <X />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
             {!meetingAlerts.length ? (
               <p>Tidak ada jadwal rapat dalam 7 hari ke depan.</p>
             ) : (
@@ -3189,6 +3546,32 @@ function App() {
                     Jadwal OH: {item.ohRange}
                   </p>
                   <div className="actions" style={{ marginTop: 10 }}>
+                    <a
+                      className="gcal-link"
+                      style={{ fontSize: 13, marginTop: 0, padding: "6px 10px", border: "1px solid var(--line)", borderRadius: 8 }}
+                      href={googleCalendarUrl({
+                        title:
+                          "Rapat " +
+                          item.stage +
+                          " " +
+                          item.unit +
+                          " (" +
+                          item.ohLabel +
+                          ")",
+                        dateStr: item.date,
+                        details:
+                          "Persiapan Overhaul " +
+                          item.unit +
+                          " (" +
+                          item.ohLabel +
+                          ")\nJadwal OH: " +
+                          item.ohRange,
+                      })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <CalendarDays style={{ width: 14, height: 14 }} /> + Google Calendar
+                    </a>
                     <button
                       onClick={() => {
                         filter("Semua");
