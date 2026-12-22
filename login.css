@@ -41,8 +41,8 @@
   min-width: 0;
   position: relative;
   isolation: isolate;
-  background: #203246 url("public/images/overhaul-maintenance.webp") center /
-    cover no-repeat;
+  background: #203246 url("images/overhaul-maintenance.webp") center / cover
+    no-repeat;
   color: #fff;
   overflow: hidden;
 }

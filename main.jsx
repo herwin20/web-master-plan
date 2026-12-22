@@ -602,7 +602,7 @@ function LoginScreen({ dark, onToggle, onLogin }) {
         <div className="mt-login__visual-content">
           <div className="mt-login__photo-brand">
             <img
-              src="public/images/logo-overhaul.png"
+              src="images/logo-overhaul.png"
               className="mt-login__mark"
               alt="Logo Jadwal Overhaul"
             />
