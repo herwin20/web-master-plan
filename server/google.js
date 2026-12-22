@@ -82,10 +82,11 @@ let token,
   expires = 0;
 export async function google(env, input) {
   const isMonitoringAction = monitoringKinds.includes(input?.kind);
+  const isMeetingExport = input?.kind === "meeting_export";
   const action = ["monitor", "read"].includes(input?.kind) ? input : null;
   input = action
     ? null
-    : isMonitoringAction
+    : isMonitoringAction || isMeetingExport
       ? input
       : normalizeInput(input);
   const entry =
@@ -174,6 +175,7 @@ export async function google(env, input) {
     }
     return res.json();
   }
+  if (isMeetingExport) return exportMeetingSheet(api, input);
   const q = new URLSearchParams({ valueRenderOption: "UNFORMATTED_VALUE" });
   for (const range of ["EOH!A:I", "BLOK12!A:E", "BLOK34!A:H", "BLOK5!A:E"])
     q.append("ranges", range);
@@ -597,6 +599,46 @@ function processLimits(units, rows, action) {
   }
   return { alerts, changes };
 }
+async function exportMeetingSheet(api, input) {
+  const rawTitle = typeof input?.title === "string" ? input.title.trim() : "";
+  const title = rawTitle.replace(/[\\/?*[\]:]/g, "-").slice(0, 60);
+  if (!title) return error("Isi nama tab Google Sheets.");
+  if (
+    !Array.isArray(input.rows) ||
+    input.rows.length < 2 ||
+    input.rows.length > 2000 ||
+    input.rows.some(
+      (r) =>
+        !Array.isArray(r) ||
+        r.length === 0 ||
+        r.length > 30 ||
+        r.some(
+          (v) => v != null && typeof v !== "string" && typeof v !== "number",
+        ),
+    )
+  )
+    return error("Periksa data jadwal rapat yang akan disimpan.");
+  try {
+    await api(
+      ":batchUpdate",
+      { requests: [{ addSheet: { properties: { title } } }] },
+      true,
+    );
+  } catch (err) {
+    if (err.status !== 400) throw err;
+    await api("/" + encodeURIComponent(title) + "!A:Z:clear", {}, true);
+  }
+  await api(":batchUpdate", {
+    valueInputOption: "RAW",
+    data: [
+      {
+        range: "'" + title.replaceAll("'", "''") + "'!A1",
+        values: input.rows,
+      },
+    ],
+  });
+  return answer({ ok: true, title, count: input.rows.length - 1 });
+}
 function parseMonitoringRows(values) {
   const asNumber = (value) =>
     value == null || value === "" || !Number.isFinite(+value) ? null : +value;
@@ -767,14 +809,34 @@ async function sheetMonitoring(api, units, input) {
       (input.status != null && !monitoringStatuses.includes(input.status)) ||
       (input.date != null &&
         (!validDate(input.date) || input.date < today())) ||
+      (input.duration != null &&
+        (existing.kind !== "Susulan" ||
+          !Number.isFinite(input.duration) ||
+          input.duration < 0 ||
+          input.duration > 3650)) ||
       (input.note != null &&
         (typeof input.note !== "string" || input.note.length > 2000))
     )
-      invalid("Periksa status atau keterangan monitoring.");
+      invalid("Periksa status, durasi, atau keterangan monitoring.");
     const previousDate = existing.date;
+    const nextDate = input.date ?? existing.date;
+    const nextDuration =
+      existing.kind === "Susulan" && input.duration != null
+        ? input.duration
+        : existing.duration;
+    const nextResumeDate =
+      existing.kind === "Susulan"
+        ? nextDuration > 0
+          ? shiftDate(nextDate, nextDuration)
+          : null
+        : existing.resumeDate;
+    if (existing.kind === "Susulan" && nextDuration > 0 && !nextResumeDate)
+      invalid("Tanggal susulan di luar rentang.");
     const next = {
       ...existing,
-      date: input.date ?? existing.date,
+      date: nextDate,
+      duration: nextDuration,
+      resumeDate: nextResumeDate,
       status: input.status ?? existing.status,
       note: input.note ?? existing.note,
     };
@@ -814,16 +876,23 @@ async function sheetMonitoring(api, units, input) {
       }
     }
   } else if (input?.kind === "monitoring_add") {
+    const duration = input.duration == null ? 0 : input.duration;
     if (
       !units.some((unit) => unit.id === input.unit) ||
       typeof input.label !== "string" ||
       !input.label.trim() ||
       input.label.length > 100 ||
       !validDate(input.date) ||
+      !Number.isFinite(duration) ||
+      duration < 0 ||
+      duration > 3650 ||
       (input.note != null &&
         (typeof input.note !== "string" || input.note.length > 2000))
     )
-      invalid("Periksa unit, tanggal, dan keterangan pekerjaan susulan.");
+      invalid("Periksa unit, tanggal, durasi, dan keterangan pekerjaan susulan.");
+    const resumeDate = duration > 0 ? shiftDate(input.date, duration) : null;
+    if (duration > 0 && !resumeDate)
+      invalid("Tanggal susulan di luar rentang.");
     const next = {
       id: crypto.randomUUID(),
       unit: input.unit,
@@ -832,8 +901,8 @@ async function sheetMonitoring(api, units, input) {
       date: input.date,
       e: null,
       n: null,
-      duration: 0,
-      resumeDate: null,
+      duration,
+      resumeDate,
       status: "Rencana",
       note: input.note || "",
     };

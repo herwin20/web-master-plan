@@ -71,6 +71,11 @@ test("Sesi, JWT service account, 17 unit, input, duplikasi, dan pengaturan linta
             );
       }
       for (const update of updates || []) {
+        if (update.range.startsWith("'JADWAL_RAPAT_2027'!")) {
+          const idx = sheetTitles.indexOf("JADWAL_RAPAT_2027");
+          if (idx >= 0) data[idx] = update.values;
+          continue;
+        }
         if (!update.range.startsWith("MONITORING_OH!")) continue;
         const row = +update.range.match(/A(\d+):L/)[1];
         data[5][row - 1] = update.values[0];
@@ -240,18 +245,54 @@ test("Sesi, JWT service account, 17 unit, input, duplikasi, dan pengaturan linta
       kind: "monitoring_add",
       unit: "GT31",
       date: projectionDate,
+      duration: 4,
       label: "Pekerjaan susulan",
       note: "Cek material",
     });
     assert.equal(followup.statusCode, 200);
-    assert.ok(
-      followup.data.monitoring.some(
-        (row) =>
-          row.kind === "Susulan" &&
-          row.label === "Pekerjaan susulan" &&
-          row.note === "Cek material",
-      ),
+    const followupRow = followup.data.monitoring.find(
+      (row) =>
+        row.kind === "Susulan" &&
+        row.label === "Pekerjaan susulan" &&
+        row.note === "Cek material",
     );
+    assert.ok(followupRow);
+    assert.equal(followupRow.duration, 4);
+    assert.equal(
+      followupRow.resumeDate,
+      new Date(Date.parse(projectionDate) + 4 * 86400000)
+        .toISOString()
+        .slice(0, 10),
+    );
+    const updatedFollowup = await call({
+      kind: "monitoring_update",
+      id: followupRow.id,
+      duration: 6,
+    });
+    assert.equal(updatedFollowup.statusCode, 200);
+    const updatedFollowupRow = updatedFollowup.data.monitoring.find(
+      (row) => row.id === followupRow.id,
+    );
+    assert.equal(updatedFollowupRow.duration, 6);
+    assert.equal(
+      updatedFollowupRow.resumeDate,
+      new Date(Date.parse(projectionDate) + 6 * 86400000)
+        .toISOString()
+        .slice(0, 10),
+    );
+    const meetingExport = await call({
+      kind: "meeting_export",
+      title: "JADWAL_RAPAT_2027",
+      rows: [
+        ["Unit", "Tipe OH", "Mulai OH", "R1"],
+        ["GT31", "Minor 13", "2027-06-15", "2025-12-15"],
+      ],
+    });
+    assert.equal(meetingExport.statusCode, 200);
+    assert.equal(meetingExport.data.ok, true);
+    assert.equal(meetingExport.data.title, "JADWAL_RAPAT_2027");
+    assert.equal(meetingExport.data.count, 1);
+    assert.ok(sheetTitles.includes("JADWAL_RAPAT_2027"));
     await call({ kind: "logout" });
     assert.equal((await call()).statusCode, 401);
     await call({ kind: "login", password });

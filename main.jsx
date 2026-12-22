@@ -76,6 +76,53 @@ function save(name, data) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 500);
 }
+const MEETING_STAGES = [
+  { key: "R1", label: "R1", defaultValue: 18, unit: "months", unitLabel: "bln" },
+  { key: "R2", label: "R2", defaultValue: 12, unit: "months", unitLabel: "bln" },
+  { key: "R3", label: "R3", defaultValue: 6, unit: "months", unitLabel: "bln" },
+  { key: "P1", label: "P1", defaultValue: 3, unit: "months", unitLabel: "bln" },
+  { key: "P2", label: "P2", defaultValue: 1, unit: "months", unitLabel: "bln" },
+  { key: "P3", label: "P3", defaultValue: 1, unit: "weeks", unitLabel: "mgg" },
+];
+function shiftMonths(isoDate, months) {
+  if (!isoDate) return null;
+  const d = new Date(isoDate + "T00:00:00Z");
+  const dayOfMonth = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + months);
+  const maxDay = new Date(
+    Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  d.setUTCDate(Math.min(dayOfMonth, maxDay));
+  return d.toISOString().slice(0, 10);
+}
+function meetingDate(ohDate, value, unit) {
+  if (!ohDate || value == null || !Number.isFinite(value) || value < 0)
+    return null;
+  if (unit === "weeks") {
+    return new Date(Date.parse(ohDate) - value * 7 * day)
+      .toISOString()
+      .slice(0, 10);
+  }
+  return shiftMonths(ohDate, -value);
+}
+function buildWaBroadcast(items) {
+  if (!items.length) return "";
+  const lines = [
+    "*PENGINGAT JADWAL RAPAT OVERHAUL (H-7)*",
+    "Per tanggal: " + date(today()),
+    "",
+    ...items.map(
+      (item, i) =>
+        `${i + 1}. *${item.unit}* (${item.ohLabel}) — Rapat *${item.stage}*\n` +
+        `   • Tanggal rapat: ${weekday(item.date)}, ${date(item.date)} (${item.daysLeft === 0 ? "Hari ini" : "H-" + item.daysLeft})\n` +
+        `   • Jadwal OH: ${item.ohRange}`,
+    ),
+    "",
+    "Mohon koordinasi dan persiapan tim terkait. Terima kasih.",
+  ];
+  return lines.join("\n");
+}
 function Rate({ value, onChange }) {
   const [raw, set] = useState(String(+value.toFixed(4)));
   React.useEffect(() => {
@@ -153,8 +200,23 @@ function OverdueOHPrompt({ unit, busy, onSave }) {
 function MonitoringFields({ record, busy, onUpdate }) {
   const [note, setNote] = useState(record.note || "");
   const [date, setDate] = useState(record.date);
+  const [duration, setDuration] = useState(String(record.duration ?? 0));
   React.useEffect(() => setNote(record.note || ""), [record.id, record.note]);
   React.useEffect(() => setDate(record.date), [record.id, record.date]);
+  React.useEffect(
+    () => setDuration(String(record.duration ?? 0)),
+    [record.id, record.duration],
+  );
+  const isFollowup = record.kind === "Susulan";
+  const durationValue = duration === "" ? 0 : +duration;
+  const validDuration =
+    !isFollowup ||
+    (Number.isFinite(durationValue) &&
+      durationValue >= 0 &&
+      durationValue <= 3650);
+  const scheduleChanged =
+    date !== record.date ||
+    (isFollowup && durationValue !== (record.duration ?? 0));
   return (
     <div className="fields monitoring-fields">
       <label>
@@ -167,6 +229,20 @@ function MonitoringFields({ record, busy, onUpdate }) {
           onChange={(event) => setDate(event.target.value)}
         />
       </label>
+      {isFollowup && (
+        <label>
+          Durasi (hari)
+          <input
+            type="number"
+            min={0}
+            max={3650}
+            step={1}
+            value={duration}
+            disabled={busy || ["Selesai", "Batal"].includes(record.status)}
+            onChange={(event) => setDuration(event.target.value)}
+          />
+        </label>
+      )}
       <label>
         Status pekerjaan
         <select
@@ -194,19 +270,25 @@ function MonitoringFields({ record, busy, onUpdate }) {
           }}
         />
       </label>
-      {date !== record.date && (
+      {scheduleChanged && (
         <button
           className="primary"
           disabled={
             busy ||
             date < today() ||
+            !validDuration ||
             ["Selesai", "Batal"].includes(record.status)
           }
-          onClick={() => onUpdate(record.id, { date })}
+          onClick={() =>
+            onUpdate(record.id, {
+              date,
+              ...(isFollowup ? { duration: durationValue } : {}),
+            })
+          }
         >
           {record.kind === "Proyeksi"
             ? "Simpan tanggal & geser proyeksi berikutnya"
-            : "Simpan tanggal"}
+            : "Simpan perubahan"}
         </button>
       )}
     </div>
@@ -214,12 +296,27 @@ function MonitoringFields({ record, busy, onUpdate }) {
 }
 function FollowupForm({ unit, busy, onSave }) {
   const [date, setDate] = useState("");
+  const [duration, setDuration] = useState("");
   const [label, setLabel] = useState("");
   const [note, setNote] = useState("");
+  const durationValue = duration === "" ? 0 : +duration;
+  const validDuration =
+    Number.isFinite(durationValue) &&
+    durationValue >= 0 &&
+    durationValue <= 3650;
   async function submit() {
-    if (!date || date < today() || !label.trim()) return;
-    if (await onSave({ unit: unit.id, date, label: label.trim(), note })) {
+    if (!date || date < today() || !label.trim() || !validDuration) return;
+    if (
+      await onSave({
+        unit: unit.id,
+        date,
+        duration: durationValue,
+        label: label.trim(),
+        note,
+      })
+    ) {
       setDate("");
+      setDuration("");
       setLabel("");
       setNote("");
     }
@@ -248,6 +345,19 @@ function FollowupForm({ unit, busy, onSave }) {
           />
         </label>
         <label>
+          Durasi (hari)
+          <input
+            type="number"
+            min={0}
+            max={3650}
+            step={1}
+            value={duration}
+            disabled={busy}
+            onChange={(event) => setDuration(event.target.value)}
+            placeholder="0"
+          />
+        </label>
+        <label>
           Keterangan
           <input
             value={note}
@@ -261,7 +371,9 @@ function FollowupForm({ unit, busy, onSave }) {
       <button
         className="primary"
         style={{ marginTop: 8, marginBottom: 8 }}
-        disabled={busy || !date || date < today() || !label.trim()}
+        disabled={
+          busy || !date || date < today() || !label.trim() || !validDuration
+        }
         onClick={submit}
       >
         {busy ? "Menyimpan…" : "Simpan pekerjaan susulan"}
@@ -1012,8 +1124,14 @@ function App() {
     }
   }
   const [draft, write] = useLocal("draft5", {});
-  const [matrix, view] = useState(true),
+  const [meetingCfg, setMeetingCfg] = useLocal("meeting-cfg", {});
+  const [tab, setTab] = useState("matrix"),
     [offset, shift] = useState(1);
+  const matrix = tab === "matrix";
+  const [meetingType, setMeetingType] = useState("Semua");
+  const [meetingYear, setMeetingYear] = useState("Semua");
+  const [sheetTitle, setSheetTitle] = useState("JADWAL_RAPAT");
+  const [showMeetingCfg, setShowMeetingCfg] = useState(false);
   const [proposed, propose] = useState({});
   const [detail, inspect] = useState(false);
   const [notice, notify] = useState("");
@@ -1523,7 +1641,152 @@ function App() {
         )
       : u.list.slice(0, 3);
   const isSelectedGT =
-    !!u && selected === u.id && u.id.startsWith("GT") && (!matrix || detail);
+    !!u && selected === u.id && u.id.startsWith("GT") && (tab === "monitor" || detail);
+  const ohTypes = [
+    ...new Set(
+      rows.flatMap((x) => x.list.filter((s) => s.date).map((s) => s.label)),
+    ),
+  ];
+  const meetingYears = [
+    ...new Set(
+      rows.flatMap((x) =>
+        x.list.filter((s) => s.date).map((s) => s.date.slice(0, 4)),
+      ),
+    ),
+  ].sort();
+  const meetingConfigFor = (ohType) => {
+    const savedCfg = meetingCfg[ohType] || {};
+    return Object.fromEntries(
+      MEETING_STAGES.map((m) => [
+        m.key,
+        savedCfg[m.key] != null && Number.isFinite(+savedCfg[m.key])
+          ? Math.max(0, +savedCfg[m.key])
+          : m.defaultValue,
+      ]),
+    );
+  };
+  const meetingRows = visible
+    .flatMap((x) =>
+      x.list
+        .filter(
+          (s) =>
+            s.date &&
+            (meetingType === "Semua" || s.label === meetingType) &&
+            (meetingYear === "Semua" || s.date.startsWith(meetingYear)),
+        )
+        .map((s) => ({
+          unit: x,
+          step: s,
+          cfg: meetingConfigFor(s.label),
+        })),
+    )
+    .sort(
+      (a, b) =>
+        a.step.date.localeCompare(b.step.date) ||
+        a.unit.id.localeCompare(b.unit.id),
+    );
+  const nowDate = today();
+  const weekAhead = new Date(Date.parse(nowDate) + 7 * day)
+    .toISOString()
+    .slice(0, 10);
+  const meetingAlerts = rows
+    .flatMap((x) =>
+      x.list
+        .filter((s) => s.date)
+        .flatMap((s) => {
+          const cfg = meetingConfigFor(s.label);
+          return MEETING_STAGES.map((m) => {
+            const d = meetingDate(s.date, cfg[m.key], m.unit);
+            if (!d || d < nowDate || d > weekAhead) return null;
+            const daysLeft = Math.round(
+              (Date.parse(d) - Date.parse(nowDate)) / day,
+            );
+            return {
+              key: x.id + "-" + s.label + "-" + s.date + "-" + m.key,
+              unit: x.id,
+              ohLabel: s.label,
+              ohDate: s.date,
+              ohRange: ohRange(s, true),
+              stage: m.label,
+              date: d,
+              daysLeft,
+            };
+          }).filter(Boolean);
+        }),
+    )
+    .sort(
+      (a, b) => a.date.localeCompare(b.date) || a.unit.localeCompare(b.unit),
+    );
+  function meetingSheetRows() {
+    return [
+      [
+        "Unit",
+        "Tipe OH",
+        "Mulai OH",
+        "Selesai OH",
+        "Rentang OH",
+        ...MEETING_STAGES.map((m) => m.label),
+      ],
+      ...meetingRows.map(({ unit: x, step: s, cfg }) => [
+        x.id,
+        s.label,
+        s.date,
+        ohEnd(s),
+        ohRange(s),
+        ...MEETING_STAGES.map(
+          (m) => meetingDate(s.date, cfg[m.key], m.unit) || "",
+        ),
+      ]),
+    ];
+  }
+  async function copyWaBroadcast() {
+    const text = buildWaBroadcast(meetingAlerts);
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      notify("Teks broadcast WA disalin ke clipboard");
+    } catch {
+      alert("Gagal menyalin otomatis. Gunakan tombol Buka WhatsApp.");
+    }
+  }
+  async function exportMeetingSheet() {
+    if (lock.current || !meetingRows.length || !sheetTitle.trim()) return;
+    lock.current = true;
+    saving(true);
+    try {
+      const res = await fetch("/api/data", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "meeting_export",
+          title: sheetTitle.trim(),
+          rows: meetingSheetRows(),
+        }),
+        signal: AbortSignal.timeout(15000),
+      });
+      if (res.status === 401) {
+        setDB(null);
+        ask(true);
+        fail("");
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) throw Error(data.error || "Gagal menyimpan ke Google Sheet");
+      notify(
+        "Tersimpan ke tab " + data.title + " (" + data.count + " jadwal)",
+      );
+    } catch (e) {
+      alert(
+        e.message?.startsWith("EOH:")
+          ? e.message.slice(4)
+          : e.message || "Gagal menyimpan ke Google Sheet.",
+      );
+    } finally {
+      lock.current = false;
+      saving(false);
+    }
+  }
   const projectionItems = isSelectedGT
     ? projectionSteps
         .filter((s) => s.date)
@@ -1538,6 +1801,16 @@ function App() {
         }))
     : [];
   function csv() {
+    if (tab === "rapat") {
+      const data = meetingSheetRows();
+      save(
+        (meetingYear === "Semua"
+          ? "Jadwal-Rapat-OH"
+          : "Jadwal-Rapat-OH-" + meetingYear) + ".csv",
+        "\ufeff" + data.map((r) => r.join(";")).join("\r\n"),
+      );
+      return;
+    }
     const data = [
       [
         "Unit",
@@ -1620,13 +1893,14 @@ function App() {
               record.label,
               "",
               "",
-              "",
-              "",
+              record.duration ?? 0,
+              record.resumeDate || "",
               "",
               "",
               "Pekerjaan susulan",
               record.date,
-              "",
+              ohEnd(record),
+              ohRange(record),
               record.status,
               record.note,
             ]),
@@ -1648,6 +1922,21 @@ function App() {
         .blockDates .actions button{font-size:12px;padding:6px 8px;flex:1}
         .step .line b{white-space:normal;text-align:right}
         .calendar table{table-layout:fixed;min-width:1050px}
+        .rapat-tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;padding:0 17px 14px}
+        .rapat-cfg{background:var(--soft);border:1px solid var(--line);border-radius:10px;padding:14px;margin:0 17px 14px}
+        .rapat-cfg-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px}
+        .rapat-cfg table{min-width:680px}
+        .rapat-cfg input{width:68px;padding:5px 7px;text-align:right;font-size:13px}
+        .rapat-table table{min-width:980px}
+        .meeting-cell{display:flex;flex-direction:column;gap:2px}
+        .meeting-cell small{color:var(--muted);font-size:11px}
+        .meeting-past{opacity:0.55}
+        .meeting-soon strong{color:var(--blue)}
+        .rapat-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+        .rapat-actions select,.rapat-actions input{width:auto;margin-top:0;padding:8px 12px;font-size:13px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:inherit}
+        .rapat-actions input{min-width:170px}
+        .rapat-alert{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;background:var(--soft);border:1px solid var(--blue);border-radius:10px;padding:12px 16px;margin:0 17px 14px}
+        .wa-btn{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border-radius:8px;background:#16a34a;color:#fff;font-size:13px;font-weight:600;text-decoration:none}
         .calendar th,.calendar td{width:auto;min-width:0;padding:5px 4px;font-size:13px;text-align:center}
         .calendar th:first-child,.calendar td:first-child{width:154px;text-align:left;padding:6px 8px;white-space:normal}
         .calendar td{height:52px}
@@ -1676,12 +1965,16 @@ function App() {
           <div className="actions">
             <ThemeToggle dark={dark} onToggle={toggleTheme} />
             <button
-              aria-label={"Notifikasi, " + unread.length + " belum dibaca"}
-              title="Notifikasi batas operasi"
+              aria-label={
+                "Notifikasi, " +
+                (unread.length + meetingAlerts.length) +
+                " perhatian"
+              }
+              title="Notifikasi batas operasi & pengingat rapat"
               onClick={() => open("alerts")}
             >
               <Bell />
-              {unread.length > 0 && (
+              {unread.length + meetingAlerts.length > 0 && (
                 <b
                   style={{
                     background: "#bd3125",
@@ -1690,7 +1983,7 @@ function App() {
                     padding: "2px 7px",
                   }}
                 >
-                  {unread.length}
+                  {unread.length + meetingAlerts.length}
                 </b>
               )}
             </button>
@@ -1834,19 +2127,28 @@ function App() {
         <nav className="line period">
           <div className="tabs">
             <button
-              className={matrix ? "chosen" : ""}
-              onClick={() => view(true)}
+              className={tab === "matrix" ? "chosen" : ""}
+              onClick={() => setTab("matrix")}
             >
               <CalendarDays /> Rencana 10 tahun
             </button>
             <button
-              className={!matrix ? "chosen" : ""}
+              className={tab === "monitor" ? "chosen" : ""}
               onClick={() => {
-                view(false);
+                setTab("monitor");
                 inspect(false);
               }}
             >
               Monitor unit
+            </button>
+            <button
+              className={tab === "rapat" ? "chosen" : ""}
+              onClick={() => {
+                setTab("rapat");
+                inspect(false);
+              }}
+            >
+              Jadwal Rapat
             </button>
           </div>
           {matrix && (
@@ -1871,7 +2173,7 @@ function App() {
             </div>
           )}
         </nav>
-        <div className={matrix ? "annual" : "layout"}>
+        <div className={tab === "monitor" ? "layout" : "annual"}>
           <section className="box table">
             <div className="line tools">
               <div className="tabs">
@@ -1991,8 +2293,13 @@ function App() {
                                       >
                                         <strong>{record.label}</strong>
                                         <span>
-                                          {weekday(record.date)} ·{" "}
-                                          {record.status}
+                                          {record.duration > 0
+                                            ? ohRange(record, true) +
+                                              " · " +
+                                              record.duration +
+                                              " hari"
+                                            : weekday(record.date)}{" "}
+                                          · {record.status}
                                         </span>
                                       </button>
                                     ))}
@@ -2014,6 +2321,270 @@ function App() {
                   jadwal terhitung pada tahun itu. Proyeksi setelah batas
                   tercapai mengasumsikan OH pada tanggal acuan. Verifikasi
                   riwayat sebelum menetapkan jadwal.
+                </p>
+              </>
+            ) : tab === "rapat" ? (
+              <>
+                <div className="rapat-tools">
+                  <div className="tabs">
+                    {["Semua", ...ohTypes].map((t) => (
+                      <button
+                        key={t}
+                        className={meetingType === t ? "chosen" : ""}
+                        onClick={() => setMeetingType(t)}
+                      >
+                        {t === "Semua" ? "Semua tipe OH" : t}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="rapat-actions">
+                    <select
+                      aria-label="Filter tahun OH"
+                      value={meetingYear}
+                      onChange={(ev) => {
+                        const y = ev.target.value;
+                        setMeetingYear(y);
+                        setSheetTitle(
+                          y === "Semua" ? "JADWAL_RAPAT" : "JADWAL_RAPAT_" + y,
+                        );
+                      }}
+                    >
+                      <option value="Semua">Semua tahun</option>
+                      {meetingYears.map((y) => (
+                        <option key={y} value={y}>
+                          Tahun {y}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      aria-label="Nama tab Google Sheet"
+                      placeholder="Nama tab Google Sheet"
+                      value={sheetTitle}
+                      maxLength={60}
+                      onChange={(ev) => setSheetTitle(ev.target.value)}
+                    />
+                    <button
+                      className="primary"
+                      disabled={
+                        busy || !meetingRows.length || !sheetTitle.trim()
+                      }
+                      onClick={exportMeetingSheet}
+                    >
+                      <FileSpreadsheet />{" "}
+                      {busy ? "Menyimpan…" : "Simpan ke Google Sheet"}
+                    </button>
+                    <button
+                      onClick={() => setShowMeetingCfg((v) => !v)}
+                      className={showMeetingCfg ? "primary" : ""}
+                    >
+                      <Settings2 />{" "}
+                      {showMeetingCfg
+                        ? "Tutup konfigurasi"
+                        : "Konfigurasi rapat"}
+                    </button>
+                  </div>
+                </div>
+                {meetingAlerts.length > 0 && (
+                  <div className="rapat-alert">
+                    <div>
+                      <strong>
+                        Pengingat H-7 rapat: {meetingAlerts.length} jadwal rapat
+                        dalam 7 hari ke depan
+                      </strong>
+                      <small style={{ display: "block", color: "var(--muted)" }}>
+                        Terdekat: {meetingAlerts[0].unit} (
+                        {meetingAlerts[0].ohLabel}) Rapat{" "}
+                        {meetingAlerts[0].stage} pada{" "}
+                        {date(meetingAlerts[0].date)} (
+                        {meetingAlerts[0].daysLeft === 0
+                          ? "Hari ini"
+                          : "H-" + meetingAlerts[0].daysLeft}
+                        )
+                      </small>
+                    </div>
+                    <div className="rapat-actions">
+                      <button onClick={copyWaBroadcast}>Salin teks WA</button>
+                      <a
+                        className="wa-btn"
+                        href={
+                          "https://wa.me/?text=" +
+                          encodeURIComponent(buildWaBroadcast(meetingAlerts))
+                        }
+                        target="_blank"
+                        rel="noopener noreferrer"
+                      >
+                        Broadcast WhatsApp
+                      </a>
+                      <button onClick={() => open("alerts")}>
+                        Lihat semua ({meetingAlerts.length})
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {showMeetingCfg && (
+                  <div className="rapat-cfg">
+                    <div className="rapat-cfg-head">
+                      <div>
+                        <strong>Konfigurasi waktu rapat sebelum jadwal OH</strong>
+                        <small style={{ display: "block", color: "var(--muted)" }}>
+                          Bawaan: R1 = 18 bln, R2 = 12 bln, R3 = 6 bln, P1 = 3
+                          bln, P2 = 1 bln, P3 = 1 mgg sebelum tanggal mulai OH.
+                        </small>
+                      </div>
+                      <button onClick={() => setMeetingCfg({})}>
+                        Reset bawaan
+                      </button>
+                    </div>
+                    <div className="scroll">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Tipe OH</th>
+                            {MEETING_STAGES.map((m) => (
+                              <th key={m.key}>
+                                {m.label} ({m.unitLabel})
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {ohTypes.map((t) => {
+                            const cfg = meetingConfigFor(t);
+                            return (
+                              <tr key={t}>
+                                <td>
+                                  <strong>{t}</strong>
+                                </td>
+                                {MEETING_STAGES.map((m) => (
+                                  <td key={m.key}>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={120}
+                                      step={1}
+                                      aria-label={t + " " + m.label}
+                                      value={cfg[m.key]}
+                                      onChange={(ev) => {
+                                        const val =
+                                          ev.target.value === ""
+                                            ? 0
+                                            : Math.max(0, +ev.target.value);
+                                        setMeetingCfg({
+                                          ...meetingCfg,
+                                          [t]: {
+                                            ...cfg,
+                                            [m.key]: val,
+                                          },
+                                        });
+                                      }}
+                                    />
+                                  </td>
+                                ))}
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+                <div className="scroll rapat-table">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Unit</th>
+                        <th>Tipe OH</th>
+                        <th>Jadwal OH</th>
+                        {MEETING_STAGES.map((m) => (
+                          <th key={m.key}>
+                            {m.label}
+                            <small>
+                              H-{m.defaultValue} {m.unitLabel}
+                            </small>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {meetingRows.map(({ unit: x, step: s, cfg }, i) => {
+                        const now = today();
+                        const soonLimit = new Date(Date.parse(now) + 30 * day)
+                          .toISOString()
+                          .slice(0, 10);
+                        return (
+                          <tr
+                            key={x.id + "-" + s.label + "-" + s.date + "-" + i}
+                            onClick={() => {
+                              select(x.id);
+                              inspect(true);
+                              notify("");
+                            }}
+                          >
+                            <td>
+                              <strong>{x.id}</strong>
+                            </td>
+                            <td>
+                              <span
+                                className={
+                                  "tag " +
+                                  (s.major
+                                    ? "big"
+                                    : s.label === "B"
+                                      ? "mid"
+                                      : "")
+                                }
+                              >
+                                {s.label}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="meeting-cell">
+                                <strong>{ohRange(s, true)}</strong>
+                                <small>{weekday(s.date)}</small>
+                              </div>
+                            </td>
+                            {MEETING_STAGES.map((m) => {
+                              const d = meetingDate(
+                                s.date,
+                                cfg[m.key],
+                                m.unit,
+                              );
+                              const past = d && d < now;
+                              const soon = d && d >= now && d <= soonLimit;
+                              return (
+                                <td
+                                  key={m.key}
+                                  className={
+                                    past
+                                      ? "meeting-past"
+                                      : soon
+                                        ? "meeting-soon"
+                                        : ""
+                                  }
+                                >
+                                  <div className="meeting-cell">
+                                    <strong>{d ? date(d) : "—"}</strong>
+                                    <small>
+                                      H-{cfg[m.key]} {m.unitLabel}
+                                      {past ? " · Lewat" : soon ? " · Dekat" : ""}
+                                    </small>
+                                  </div>
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  {!meetingRows.length && (
+                    <p>Tidak ada jadwal rapat untuk filter yang dipilih.</p>
+                  )}
+                </div>
+                <p>
+                  Tanggal rapat dihitung mundur dari tanggal mulai OH masing-masing
+                  unit sesuai konfigurasi tipe OH. Klik baris untuk membuka rincian
+                  unit.
                 </p>
               </>
             ) : (
@@ -2122,12 +2693,12 @@ function App() {
               </>
             )}
           </section>
-          {u && (!matrix || detail) && (
-            <div className={matrix ? "overlay phaseOverlay" : "panel"}>
+          {u && (tab === "monitor" || detail) && (
+            <div className={tab === "monitor" ? "panel" : "overlay phaseOverlay"}>
               <aside className="box">
                 <div className="line">
                   <h2>{u.id}</h2>
-                  {matrix && (
+                  {tab !== "monitor" && (
                     <button onClick={() => inspect(false)} aria-label="Tutup">
                       <X />
                     </button>
@@ -2434,8 +3005,19 @@ function App() {
                       <div key={record.id} className="step">
                         <div className="line">
                           <strong>{record.label}</strong>
-                          <b>{date(record.date)}</b>
+                          <b>{ohRange(record)}</b>
                         </div>
+                        {record.duration > 0 && (
+                          <div className="sub">
+                            Durasi {record.duration} hari
+                            {record.resumeDate && (
+                              <div>
+                                Operasi kembali {weekday(record.resumeDate)},{" "}
+                                {date(record.resumeDate)}
+                              </div>
+                            )}
+                          </div>
+                        )}
                         <MonitoringFields
                           record={record}
                           busy={busy}
@@ -2561,6 +3143,68 @@ function App() {
               Status baca berlaku untuk seluruh tim. Peringatan hilang saat
               nilai kembali di bawah limit.
             </p>
+            <hr
+              style={{
+                border: 0,
+                borderTop: "1px solid var(--line)",
+                margin: "18px 0",
+              }}
+            />
+            <div className="line">
+              <h3>Pengingat Rapat (≤ 7 hari)</h3>
+              {meetingAlerts.length > 0 && (
+                <div className="rapat-actions">
+                  <button onClick={copyWaBroadcast}>Salin teks WA</button>
+                  <a
+                    className="wa-btn"
+                    href={
+                      "https://wa.me/?text=" +
+                      encodeURIComponent(buildWaBroadcast(meetingAlerts))
+                    }
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Broadcast WhatsApp
+                  </a>
+                </div>
+              )}
+            </div>
+            {!meetingAlerts.length ? (
+              <p>Tidak ada jadwal rapat dalam 7 hari ke depan.</p>
+            ) : (
+              meetingAlerts.map((item) => (
+                <article key={item.key} className="alert-item">
+                  <div className="line">
+                    <strong className="alert-title">
+                      {item.unit} ({item.ohLabel}) · Rapat {item.stage}
+                    </strong>
+                    <b>
+                      {item.daysLeft === 0
+                        ? "Hari ini"
+                        : "H-" + item.daysLeft}
+                    </b>
+                  </div>
+                  <p>
+                    Tanggal rapat: {weekday(item.date)}, {date(item.date)} ·
+                    Jadwal OH: {item.ohRange}
+                  </p>
+                  <div className="actions" style={{ marginTop: 10 }}>
+                    <button
+                      onClick={() => {
+                        filter("Semua");
+                        search("");
+                        show(0);
+                        select(item.unit);
+                        inspect(true);
+                        open("");
+                      }}
+                    >
+                      Lihat unit
+                    </button>
+                  </div>
+                </article>
+              ))
+            )}
           </section>
         </div>
       )}
