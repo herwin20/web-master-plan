@@ -28,6 +28,27 @@ test("C memaksa reset dalam proyeksi", () =>
     plan(get("GT11", { stage: 0 })).map((s) => s.days),
     [0, 563, 1125],
   ));
+test("tanggal OH tertunda menggeser seluruh tahap berikutnya", () => {
+  const base = get("GT11", { e: 40000 });
+  const shiftedDate = new Date(Date.parse(base.date) + 10 * 86400000)
+    .toISOString()
+    .slice(0, 10);
+  const normal = plan(base);
+  const shifted = plan({
+    ...base,
+    overdueOH: { status: "no", date: shiftedDate },
+  });
+  assert.deepEqual(
+    shifted.map((s) => s.days),
+    normal.map((s) => s.days + 10),
+  );
+  assert.deepEqual(
+    shifted.map((s) => s.date),
+    normal.map((s) =>
+      new Date(Date.parse(s.date) + 10 * 86400000).toISOString().slice(0, 10),
+    ),
+  );
+});
 test("NOS lebih cepat", () => assert.equal(plan(get("GT41"))[0].days, 16));
 test("EOH lebih cepat", () =>
   assert.equal(plan(get("GT33", { starts: 0.001 }))[0].driver, "EOH"));

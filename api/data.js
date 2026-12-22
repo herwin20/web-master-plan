@@ -56,7 +56,8 @@ export default async function handler(req, res) {
   if (post) {
     try {
       body = typeof req.body === "string" ? JSON.parse(req.body) : req.body;
-      if (!body || JSON.stringify(body).length > 16384) throw Error();
+      const maxBody = body?.kind === "monitoring_save" ? 262144 : 16384;
+      if (!body || JSON.stringify(body).length > maxBody) throw Error();
     } catch {
       return fail(400, "Permintaan tidak valid.");
     }

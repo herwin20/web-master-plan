@@ -13,6 +13,8 @@ Untuk spreadsheet baru, impor setiap CSV di folder template sebagai tab terpisah
 | BLOK34 | No, Unit, EOH_Now, NOS_Now, EOH_Limit_C, NOS_Limit, EOH_Seq, NOS_Seq |
 | ASUMSI | Unit, Konfigurasi, Waktu |
 
+Tab `MONITORING_OH` dibuat otomatis saat aplikasi terhubung. Tab ini menyimpan proyeksi yang disimpan, status dan keterangan pekerjaan, serta tanggal pekerjaan susulan.
+
 Untuk sheet lama dengan lima kolom EOH tambahkan NOS di F1 agar dapat mengirim NOS. Tanpa tab ASUMSI master tetap bisa dibaca, tetapi tombol simpan asumsi memerlukan tab itu. Setiap penyimpanan menambah satu baris JSON dengan waktu UTC. Konfigurasi terakhir dalam urutan baris per unit berlaku. Jangan mengurutkan ulang tab ASUMSI.
 
 Pastikan 38.693 EOH tersimpan sebagai nilai angka 38693. Masukkan tanggal asli Sheets atau YYYY-MM-DD. Riwayat terbaru per unit menjadi acuan jika ada. MASTER_DATE adalah tanggal master jika belum ada input. Gunakan tanggal data sesungguhnya. Bila variabel kosong aplikasi memakai tanggal saat ini WIB.
@@ -53,5 +55,9 @@ Perintah check:sheets hanya membaca. Buka alamat lokal yang ditampilkan lalu mas
 ## 5. Perencanaan dan perpindahan data
 
 Pilihan Rencana 5 tahun menampilkan tahun kalender berikutnya hingga lima tahun ke depan. Geser periode dengan tombol panah. Klik unit untuk mengatur tahap, laju dan durasi OH. Draf hanya di browser hingga Simpan asumsi online ditekan. Durasi awal 0 hari. Periksa angka dan riwayat inspeksi aktual sebelum memakai hasil. Tahap yang sudah dilewati dianggap selesai kecuali C/Major/OM. Dua proyeksi EOH dan NOS dihitung terpisah. Tanggal lebih awal menentukan jadwal. Setelah major kedua proyeksi mulai lagi dari nol.
+
+Saat GT yang melewati limit Major dipilih, panel Asumsi meminta konfirmasi apakah OH sudah terlaksana. Jika belum, pilih tanggal OH yang dijadwalkan ulang lalu tekan Simpan; seluruh proyeksi OH berikutnya pada GT itu mengikuti tanggal tersebut dan durasi OH.
+
+Klik GT untuk menyimpan proyeksinya satu per satu ke tab `MONITORING_OH`. Pada proyeksi tersimpan, ubah tanggal lalu simpan untuk menggeser proyeksi aktif berikutnya pada GT yang sama; status Selesai/Batal tidak ikut digeser. Status dan keterangan pekerjaan dapat diperbarui di panel tersebut. Pekerjaan susulan dicatat terpisah dan tidak menggeser jadwal proyeksi.
 
 Paket Vercel ini berdiri sendiri. Data dan asumsi dari situs privat sebelumnya tidak dipindahkan otomatis. Ekspor Riwayat dari web lama, periksa separator titik koma, lalu salin data yang belum ada ke EOH. Masukkan kembali asumsi yang diperlukan. Jangan memakai dua sumber data berbeda untuk pencatatan yang sama.

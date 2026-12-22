@@ -1,19 +1,62 @@
-import { num, validateLogBatch } from "../model.js";
+import { day, num, validateLogBatch } from "../model.js";
 import { validReference } from "../model.js";
 import { parse, parseDate } from "../sheets.js";
 import { today } from "../model.js";
 const answer = (data, status = 200) => ({ status, data });
 const error = (message, status = 400) =>
   answer({ error: "EOH: " + message }, status);
+const monitoringKinds = [
+  "monitoring_save",
+  "monitoring_update",
+  "monitoring_add",
+];
+const monitoringHeader = [
+  "ID",
+  "Unit",
+  "Jenis",
+  "Pekerjaan",
+  "Tanggal",
+  "EOH",
+  "NOS",
+  "Durasi OH",
+  "Operasi Kembali",
+  "Status",
+  "Keterangan",
+  "Diperbarui UTC",
+];
+const validDate = (v) =>
+  typeof v === "string" &&
+  /^\d{4}-\d{2}-\d{2}$/.test(v) &&
+  Number.isFinite(Date.parse(v)) &&
+  new Date(v).toISOString().slice(0, 10) === v;
+const monitoringStatuses = ["Rencana", "Proses", "Selesai", "Batal"];
 function validOptions(o) {
   const valid = (v, max) =>
     v == null || (Number.isFinite(v) && v >= 0 && v <= max);
+  const validPlanDate = (v) =>
+    typeof v === "string" &&
+    /^20\d{2}-\d{2}-\d{2}$/.test(v) &&
+    Number.isFinite(Date.parse(v)) &&
+    new Date(v).toISOString().slice(0, 10) === v &&
+    v >= today();
+  const validOverdueOH = (v) =>
+    v == null ||
+    (!!v &&
+      typeof v === "object" &&
+      !Array.isArray(v) &&
+      Object.keys(v).every((k) => ["status", "date", "cycle"].includes(k)) &&
+      ["yes", "no"].includes(v.status) &&
+      (v.status === "no" ? validPlanDate(v.date) : v.date == null) &&
+      typeof v.cycle === "string" &&
+      v.cycle.length > 0 &&
+      v.cycle.length <= 120);
   if (
     !o ||
     typeof o !== "object" ||
     Array.isArray(o) ||
     Object.keys(o).some(
-      (k) => !["rate", "starts", "stage", "all", "phases"].includes(k),
+      (k) =>
+        !["rate", "starts", "stage", "all", "phases", "overdueOH"].includes(k),
     ) ||
     !valid(o.rate, 240) ||
     !valid(o.starts, 100) ||
@@ -29,7 +72,8 @@ function validOptions(o) {
         !valid(v.rate, 240) ||
         !valid(v.starts, 100) ||
         !valid(v.duration, 3650),
-    )
+    ) ||
+    !validOverdueOH(o.overdueOH)
   )
     return false;
   return true;
@@ -37,9 +81,15 @@ function validOptions(o) {
 let token,
   expires = 0;
 export async function google(env, input) {
+  const isMonitoringAction = monitoringKinds.includes(input?.kind);
   const action = ["monitor", "read"].includes(input?.kind) ? input : null;
-  input = action ? null : normalizeInput(input);
-  const entry = input?.kind === "plan" ? null : input;
+  input = action
+    ? null
+    : isMonitoringAction
+      ? input
+      : normalizeInput(input);
+  const entry =
+    input?.kind === "plan" || isMonitoringAction ? null : input;
   const prefs = {};
   const key = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON),
     id = env.SPREADSHEET_ID;
@@ -151,6 +201,7 @@ export async function google(env, input) {
     input &&
     input.kind !== "batch" &&
     !special &&
+    !isMonitoringAction &&
     !db.units.some((x) => x.id === input.id)
   )
     return error("Unit tidak ada di master.");
@@ -192,9 +243,24 @@ export async function google(env, input) {
     const failure = await appendLogs(api, tables, db, entry);
     if (failure) return failure;
   }
+  const monitoring = await sheetMonitoring(
+    api,
+    db.units,
+    isMonitoringAction ? input : null,
+  );
   await syncHistory(api, tables, db, before, action || input);
-  const info = action || input ? await sheetAlerts(api, db.units, action) : {};
-  return answer({ ...db, ...info, prefs, mode: "Google Sheets", ready });
+  const info =
+    action || (input && !isMonitoringAction)
+      ? await sheetAlerts(api, db.units, action)
+      : {};
+  return answer({
+    ...db,
+    ...info,
+    monitoring,
+    prefs,
+    mode: "Google Sheets",
+    ready,
+  });
 }
 const extraNames = ["NOS", "EOH_Kumulatif", "NOS_Kumulatif", "Dicatat_UTC"];
 function extendLogs(table, db) {
@@ -530,6 +596,268 @@ function processLimits(units, rows, action) {
     ]);
   }
   return { alerts, changes };
+}
+function parseMonitoringRows(values) {
+  const asNumber = (value) =>
+    value == null || value === "" || !Number.isFinite(+value) ? null : +value;
+  return values.slice(1).map((row, i) => ({
+    id: String(row[0] ?? ""),
+    unit: String(row[1] ?? ""),
+    kind: String(row[2] ?? ""),
+    label: String(row[3] ?? ""),
+    date: String(row[4] ?? ""),
+    e: asNumber(row[5]),
+    n: asNumber(row[6]),
+    duration: asNumber(row[7]) ?? 0,
+    resumeDate: row[8] ? String(row[8]) : null,
+    status: String(row[9] || "Rencana"),
+    note: String(row[10] ?? ""),
+    updated: String(row[11] ?? ""),
+    rowIndex: i + 2,
+  })).filter((row) => row.id);
+}
+function monitoringRow(entry) {
+  return [
+    entry.id,
+    entry.unit,
+    entry.kind,
+    entry.label,
+    entry.date,
+    entry.e ?? "",
+    entry.n ?? "",
+    entry.duration ?? 0,
+    entry.resumeDate ?? "",
+    entry.status,
+    entry.note,
+    new Date().toISOString(),
+  ];
+}
+function shiftDate(value, days) {
+  if (!value) return null;
+  const shifted = new Date(Date.parse(value) + days * day)
+    .toISOString()
+    .slice(0, 10);
+  return validDate(shifted) ? shifted : null;
+}
+function validMonitoringProjection(item, units) {
+  const counter = (value) =>
+    value == null || (Number.isFinite(value) && value >= 0);
+  return (
+    !!item &&
+    typeof item === "object" &&
+    units.some((unit) => unit.id === item.unit) &&
+    typeof item.label === "string" &&
+    item.label.length > 0 &&
+    item.label.length <= 100 &&
+    validDate(item.date) &&
+    (item.resumeDate == null || validDate(item.resumeDate)) &&
+    counter(item.e) &&
+    counter(item.n) &&
+    Number.isFinite(item.duration) &&
+    item.duration >= 0 &&
+    item.duration <= 3650
+  );
+}
+async function sheetMonitoring(api, units, input) {
+  const read = () =>
+    api("/MONITORING_OH!A:L?valueRenderOption=UNFORMATTED_VALUE");
+  let result;
+  try {
+    result = await read();
+  } catch (err) {
+    if (err.status !== 400) throw err;
+    try {
+      await api(
+        ":batchUpdate",
+        { requests: [{ addSheet: { properties: { title: "MONITORING_OH" } } }] },
+        true,
+      );
+    } catch (createError) {
+      if (createError.status !== 400) throw createError;
+    }
+    result = await read();
+  }
+  let values = result.values || [];
+  const header = values[0] || [];
+  if (!header.length) {
+    await api(":batchUpdate", {
+      valueInputOption: "RAW",
+      data: [
+        {
+          range: "MONITORING_OH!A1:L1",
+          values: [monitoringHeader],
+        },
+      ],
+    });
+    values = [monitoringHeader];
+  } else if (
+    header.slice(0, monitoringHeader.length).join("|") !==
+    monitoringHeader.join("|")
+  ) {
+    throw Object.assign(
+      Error("Periksa header tab MONITORING_OH."),
+      { status: 400 },
+    );
+  }
+  const rows = parseMonitoringRows(values);
+  const updates = [];
+  const appended = [];
+  const invalid = (message) => {
+    throw Object.assign(Error(message), { status: 400 });
+  };
+  if (input?.kind === "monitoring_save") {
+    if (
+      !Array.isArray(input.projections) ||
+      input.projections.length > 1000 ||
+      input.projections.some((item) => !validMonitoringProjection(item, units))
+    )
+      invalid("Periksa data proyeksi OH.");
+    const used = new Set();
+    for (const item of input.projections) {
+      const candidates = rows
+        .filter(
+          (row) =>
+            row.kind === "Proyeksi" &&
+            row.unit === item.unit &&
+            row.label === item.label &&
+            row.e === (item.e ?? null) &&
+            row.n === (item.n ?? null) &&
+            !["Selesai", "Batal"].includes(row.status) &&
+            !used.has(row.id),
+        )
+        .sort(
+          (a, b) =>
+            Math.abs(Date.parse(a.date) - Date.parse(item.date)) -
+            Math.abs(Date.parse(b.date) - Date.parse(item.date)),
+        );
+      const existing = candidates[0];
+      if (existing) {
+        used.add(existing.id);
+        const next = {
+          ...existing,
+          date: item.date,
+          duration: item.duration,
+          resumeDate: item.resumeDate ?? null,
+        };
+        updates.push({ rowIndex: existing.rowIndex, row: monitoringRow(next) });
+        Object.assign(existing, next);
+      } else {
+        const next = {
+          id: crypto.randomUUID(),
+          unit: item.unit,
+          kind: "Proyeksi",
+          label: item.label,
+          date: item.date,
+          e: item.e ?? null,
+          n: item.n ?? null,
+          duration: item.duration,
+          resumeDate: item.resumeDate ?? null,
+          status: "Rencana",
+          note: "",
+        };
+        used.add(next.id);
+        appended.push(monitoringRow(next));
+        rows.push({ ...next, rowIndex: values.length + appended.length });
+      }
+    }
+  } else if (input?.kind === "monitoring_update") {
+    const existing = rows.find((row) => row.id === input.id);
+    if (!existing) invalid("Catatan monitoring tidak ditemukan.");
+    if (
+      (input.status != null && !monitoringStatuses.includes(input.status)) ||
+      (input.date != null &&
+        (!validDate(input.date) || input.date < today())) ||
+      (input.note != null &&
+        (typeof input.note !== "string" || input.note.length > 2000))
+    )
+      invalid("Periksa status atau keterangan monitoring.");
+    const previousDate = existing.date;
+    const next = {
+      ...existing,
+      date: input.date ?? existing.date,
+      status: input.status ?? existing.status,
+      note: input.note ?? existing.note,
+    };
+    updates.push({ rowIndex: existing.rowIndex, row: monitoringRow(next) });
+    Object.assign(existing, next);
+    const offset = Math.round(
+      (Date.parse(next.date) - Date.parse(previousDate)) / day,
+    );
+    if (existing.kind === "Proyeksi" && input.date != null) {
+      if (offset) {
+        for (const row of rows) {
+          if (
+            row.id === existing.id ||
+            row.kind !== "Proyeksi" ||
+            row.unit !== existing.unit ||
+            row.date < previousDate ||
+            ["Selesai", "Batal"].includes(row.status)
+          )
+            continue;
+          const shiftedDate = shiftDate(row.date, offset),
+            shiftedResumeDate = row.resumeDate
+              ? shiftDate(row.resumeDate, offset)
+              : null;
+          if (!shiftedDate || (row.resumeDate && !shiftedResumeDate))
+            invalid("Tanggal proyeksi di luar rentang.");
+          const shifted = {
+            ...row,
+            date: shiftedDate,
+            resumeDate: shiftedResumeDate,
+          };
+          updates.push({
+            rowIndex: row.rowIndex,
+            row: monitoringRow(shifted),
+          });
+          Object.assign(row, shifted);
+        }
+      }
+    }
+  } else if (input?.kind === "monitoring_add") {
+    if (
+      !units.some((unit) => unit.id === input.unit) ||
+      typeof input.label !== "string" ||
+      !input.label.trim() ||
+      input.label.length > 100 ||
+      !validDate(input.date) ||
+      (input.note != null &&
+        (typeof input.note !== "string" || input.note.length > 2000))
+    )
+      invalid("Periksa unit, tanggal, dan keterangan pekerjaan susulan.");
+    const next = {
+      id: crypto.randomUUID(),
+      unit: input.unit,
+      kind: "Susulan",
+      label: input.label.trim(),
+      date: input.date,
+      e: null,
+      n: null,
+      duration: 0,
+      resumeDate: null,
+      status: "Rencana",
+      note: input.note || "",
+    };
+    appended.push(monitoringRow(next));
+    rows.push({ ...next, rowIndex: values.length + appended.length });
+  }
+  if (updates.length)
+    await api(":batchUpdate", {
+      valueInputOption: "RAW",
+      data: updates.map(({ rowIndex, row }) => ({
+        range: "MONITORING_OH!A" + rowIndex + ":L" + rowIndex,
+        values: [row],
+      })),
+    });
+  if (appended.length)
+    await api(
+      "/MONITORING_OH!A:L:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS",
+      { values: appended },
+    );
+  if (updates.length || appended.length) {
+    result = await read();
+    values = result.values || [];
+  }
+  return parseMonitoringRows(values);
 }
 async function sheetAlerts(api, units, action) {
   try {

@@ -110,7 +110,19 @@ export function plan(u, until = null) {
       duration = cfg.duration ?? s.defaultDays;
     const a = s.e == null ? Infinity : te + wait(e, s.e, rate);
     const b = s.n == null ? Infinity : tn + wait(n, s.n, starts);
-    const t = Math.min(a, b),
+    const overdueOH = u.overdueOH;
+    const shifted =
+      j === 0 &&
+      s.major &&
+      overdueOH?.status === "no" &&
+      (u.e > u.limit || (u.dual && u.n > u.nlimit)) &&
+      typeof overdueOH.date === "string"
+        ? Math.max(
+            0,
+            Math.ceil((Date.parse(overdueOH.date) - Date.parse(u.date)) / day),
+          )
+        : 0;
+    const t = Math.max(Math.min(a, b), shifted),
       date = stamp(t);
     result.push({
       ...s,

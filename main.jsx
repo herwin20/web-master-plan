@@ -96,6 +96,179 @@ function Rate({ value, onChange }) {
     />
   );
 }
+function OverdueOHPrompt({ unit, busy, onSave }) {
+  const [choice, setChoice] = useState("");
+  const [date, setDate] = useState("");
+  return (
+    <div
+      className="note warn"
+      role="group"
+      aria-label={"Konfirmasi OH " + unit.id}
+    >
+      <strong>Counter melewati limit Major</strong>
+      <p>
+        {fmt(unit.e)} EOH{unit.dual ? " / " + fmt(unit.n) + " NOS" : ""}. Apakah
+        OH sudah terlaksana?
+      </p>
+      <div className="line">
+        <button
+          className="primary"
+          disabled={busy}
+          onClick={() => onSave("yes")}
+        >
+          Ya, sudah
+        </button>
+        <button disabled={busy} onClick={() => setChoice("no")}>
+          Belum
+        </button>
+      </div>
+      {choice === "no" && (
+        <label>
+          Tanggal OH yang dijadwalkan ulang
+          <input
+            type="date"
+            min={today()}
+            value={date}
+            disabled={busy}
+            onChange={(event) => setDate(event.target.value)}
+          />
+          {busy && <small>Memproses jadwal…</small>}
+          {date && (
+            <button
+              className="primary"
+              disabled={busy || date < today()}
+              onClick={() => onSave("no", date)}
+            >
+              {busy ? "Menyimpan…" : "Simpan dan perbarui proyeksi"}
+            </button>
+          )}
+          <button disabled={busy} onClick={() => setChoice("")}>
+            Kembali
+          </button>
+        </label>
+      )}
+    </div>
+  );
+}
+function MonitoringFields({ record, busy, onUpdate }) {
+  const [note, setNote] = useState(record.note || "");
+  const [date, setDate] = useState(record.date);
+  React.useEffect(() => setNote(record.note || ""), [record.id, record.note]);
+  React.useEffect(() => setDate(record.date), [record.id, record.date]);
+  return (
+    <div className="fields monitoring-fields">
+      <label>
+        Tanggal
+        <input
+          type="date"
+          min={today()}
+          value={date}
+          disabled={busy || ["Selesai", "Batal"].includes(record.status)}
+          onChange={(event) => setDate(event.target.value)}
+        />
+      </label>
+      <label>
+        Status pekerjaan
+        <select
+          value={record.status}
+          disabled={busy}
+          onChange={(event) =>
+            onUpdate(record.id, { status: event.target.value })
+          }
+        >
+          {["Rencana", "Proses", "Selesai", "Batal"].map((status) => (
+            <option key={status}>{status}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Keterangan
+        <input
+          value={note}
+          maxLength={2000}
+          disabled={busy}
+          placeholder="Catatan pekerjaan"
+          onChange={(event) => setNote(event.target.value)}
+          onBlur={() => {
+            if (note !== (record.note || "")) onUpdate(record.id, { note });
+          }}
+        />
+      </label>
+      {date !== record.date && (
+        <button
+          className="primary"
+          disabled={
+            busy ||
+            date < today() ||
+            ["Selesai", "Batal"].includes(record.status)
+          }
+          onClick={() => onUpdate(record.id, { date })}
+        >
+          {record.kind === "Proyeksi"
+            ? "Simpan tanggal & geser proyeksi berikutnya"
+            : "Simpan tanggal"}
+        </button>
+      )}
+    </div>
+  );
+}
+function FollowupForm({ unit, busy, onSave }) {
+  const [date, setDate] = useState("");
+  const [label, setLabel] = useState("");
+  const [note, setNote] = useState("");
+  async function submit() {
+    if (!date || date < today() || !label.trim()) return;
+    if (await onSave({ unit: unit.id, date, label: label.trim(), note })) {
+      setDate("");
+      setLabel("");
+      setNote("");
+    }
+  }
+  return (
+    <div className="followup-form">
+      <div className="fields">
+        <label>
+          Pekerjaan susulan
+          <input
+            value={label}
+            maxLength={100}
+            disabled={busy}
+            onChange={(event) => setLabel(event.target.value)}
+            placeholder="Nama pekerjaan"
+          />
+        </label>
+        <label>
+          Tanggal proyeksi
+          <input
+            type="date"
+            min={today()}
+            value={date}
+            disabled={busy}
+            onChange={(event) => setDate(event.target.value)}
+          />
+        </label>
+        <label>
+          Keterangan
+          <input
+            value={note}
+            maxLength={2000}
+            disabled={busy}
+            onChange={(event) => setNote(event.target.value)}
+            placeholder="Catatan tambahan"
+          />
+        </label>
+      </div>
+      <button
+        className="primary"
+        style={{ marginTop: 8, marginBottom: 8 }}
+        disabled={busy || !date || date < today() || !label.trim()}
+        onClick={submit}
+      >
+        {busy ? "Menyimpan…" : "Simpan pekerjaan susulan"}
+      </button>
+    </div>
+  );
+}
 const key = "mt-online-v1";
 function useLocal(id, init) {
   const [v, set] = useState(
@@ -1045,6 +1218,15 @@ function App() {
   }
   const first = +ref.slice(0, 4) + offset;
   const years = Array.from({ length: 10 }, (_, i) => first + i);
+  const followupEvents = (unitId, year) =>
+    (db?.monitoring || [])
+      .filter(
+        (record) =>
+          record.unit === unitId &&
+          record.kind === "Susulan" &&
+          record.date?.startsWith(String(year)),
+      )
+      .sort((a, b) => a.date.localeCompare(b.date));
   async function saveDate(b) {
     const { id, selected, max } = periods[b];
     if (lock.current || !validReference(selected) || selected > max) return;
@@ -1060,7 +1242,11 @@ function App() {
     }
   }
 
-  const settings = { ...db.prefs, ...draft };
+  const settings = Object.fromEntries(
+    [...new Set([...Object.keys(db.prefs || {}), ...Object.keys(draft)])].map(
+      (id) => [id, { ...(db.prefs?.[id] || {}), ...(draft[id] || {}) }],
+    ),
+  );
   async function persist() {
     if (lock.current) return;
     lock.current = true;
@@ -1076,12 +1262,64 @@ function App() {
     lock.current = false;
     saving(false);
   }
+  async function saveOverdueOH(unit, status, shiftedDate) {
+    if (
+      lock.current ||
+      (status === "no" &&
+        (!/^\d{4}-\d{2}-\d{2}$/.test(shiftedDate || "") ||
+          !Number.isFinite(Date.parse(shiftedDate)) ||
+          new Date(shiftedDate).toISOString().slice(0, 10) !== shiftedDate ||
+          shiftedDate < today()))
+    )
+      return false;
+    lock.current = true;
+    saving(true);
+    try {
+      const options = {
+        ...(db.prefs?.[unit.id] || {}),
+        overdueOH: {
+          status,
+          date: status === "no" ? shiftedDate : null,
+          cycle: unit.overdueCycle,
+        },
+      };
+      const ok = await sync({ kind: "plan", id: unit.id, options });
+      if (ok) {
+        if (draft[unit.id])
+          write({
+            ...draft,
+            [unit.id]: {
+              ...draft[unit.id],
+              overdueOH: options.overdueOH,
+            },
+          });
+        notify(
+          unit.id +
+            (status === "yes" ? " dikonfirmasi OH" : " dijadwalkan ulang"),
+        );
+      }
+      return ok;
+    } finally {
+      lock.current = false;
+      saving(false);
+    }
+  }
   const rows = db.units
     .map((unit) => {
       const { at, selected, max } = periods[unit.id[2]];
       const historical = at < max;
       const h = snapshot(unit, actualReadings, db.date, at),
         opt = settings[unit.id] || {};
+      const reset = actualReadings.findLast(
+        (r) =>
+          r.id === unit.id &&
+          r.date <= at &&
+          r.e < unit.limit &&
+          (!unit.dual || (r.n != null && r.n < unit.nlimit)),
+      );
+      const overdueCycle = reset
+        ? `${reset.date}:${reset.e}:${reset.n ?? ""}`
+        : "master";
       const records = actualReadings.filter(
         (x) => x.id === unit.id && x.date <= cutoff,
       );
@@ -1106,6 +1344,8 @@ function App() {
         nosDate: !historical && unit.nConflict ? null : h.nosDate,
         rate: opt.rate ?? h.avg ?? 16,
         starts: opt.starts ?? 0.5,
+        overdueOH: opt.overdueOH?.cycle === overdueCycle ? opt.overdueOH : null,
+        overdueCycle,
       };
       if (
         u.stage === stages(u, u.all).length - 1 &&
@@ -1115,8 +1355,20 @@ function App() {
         u.stage = null;
         u.resetStage = true;
       }
-      const list = plan(u, first + 10 + "-01-01"),
-        next = list[0],
+      const tracked = new Set();
+      const list = plan(u, first + 10 + "-01-01").map((s) => {
+        const record = trackedProjection(u, s, tracked, false);
+        if (!record) return s;
+        return {
+          ...s,
+          date: record.date,
+          resumeDate: record.resumeDate || s.resumeDate,
+          days: Math.round(
+            (Date.parse(record.date) - Date.parse(u.date)) / day,
+          ),
+        };
+      });
+      const next = list[0],
         left = next.date
           ? Math.round((Date.parse(next.date) - Date.parse(u.date)) / day)
           : Infinity;
@@ -1144,6 +1396,16 @@ function App() {
   ];
   const visible = pool.filter(checks[status]);
   const u = visible.find((x) => x.id === selected) || visible[0];
+  const overdue =
+    selected &&
+    u?.id === selected &&
+    (!matrix || detail) &&
+    u.id.startsWith("GT") &&
+    u.next.major &&
+    (u.e > u.limit || (u.dual && u.n > u.nlimit)) &&
+    !u.overdueOH
+      ? u
+      : null;
   function edit(p) {
     notify("");
     write({ ...draft, [u.id]: { ...settings[u.id], ...p } });
@@ -1178,6 +1440,103 @@ function App() {
     open("");
   }
   const inRange = (s) => s.date && years.includes(+s.date.slice(0, 4));
+  async function saveProjections() {
+    if (lock.current || !isSelectedGT || !projectionItems.length) return false;
+    lock.current = true;
+    saving(true);
+    try {
+      const ok = await sync({
+        kind: "monitoring_save",
+        projections: projectionItems,
+      });
+      if (ok) notify(u.id + " proyeksi tersimpan online");
+      return ok;
+    } finally {
+      lock.current = false;
+      saving(false);
+    }
+  }
+  async function updateMonitoring(id, changes) {
+    if (lock.current) return false;
+    lock.current = true;
+    saving(true);
+    try {
+      return await sync({ kind: "monitoring_update", id, ...changes });
+    } finally {
+      lock.current = false;
+      saving(false);
+    }
+  }
+  async function addFollowup(item) {
+    if (lock.current) return false;
+    lock.current = true;
+    saving(true);
+    try {
+      const ok = await sync({ kind: "monitoring_add", ...item });
+      if (ok) notify("Pekerjaan susulan tersimpan online");
+      return ok;
+    } finally {
+      lock.current = false;
+      saving(false);
+    }
+  }
+  function trackedProjection(
+    unit,
+    step,
+    used = new Set(),
+    includeClosed = true,
+  ) {
+    if (!step.date) return null;
+    const matches = (db.monitoring || []).filter(
+      (row) =>
+        row.kind === "Proyeksi" &&
+        row.unit === unit.id &&
+        row.label === step.label &&
+        row.e === (step.e ?? null) &&
+        row.n === (step.n ?? null) &&
+        !used.has(row.id),
+    );
+    const active = matches.filter(
+      (row) => row.status !== "Selesai" && row.status !== "Batal",
+    );
+    const record =
+      active.findLast((row) => row.date === step.date) ||
+      active.sort(
+        (a, b) =>
+          Math.abs(Date.parse(a.date) - Date.parse(step.date)) -
+          Math.abs(Date.parse(b.date) - Date.parse(step.date)),
+      )[0] ||
+      (includeClosed
+        ? matches.findLast((row) => row.date === step.date) || matches.at(-1)
+        : null);
+    if (record) used.add(record.id);
+    return record || null;
+  }
+  const followups = (db.monitoring || [])
+    .filter((record) => record.unit === u?.id && record.kind === "Susulan")
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const projectionSteps = !u
+    ? []
+    : matrix
+      ? u.list.filter(
+          (s, i) => i === 0 || (s.date && +s.date.slice(0, 4) <= first + 9),
+        )
+      : u.list.slice(0, 3);
+  const isSelectedGT =
+    !!u && selected === u.id && u.id.startsWith("GT") && (!matrix || detail);
+  const projectionItems = isSelectedGT
+    ? projectionSteps
+        .filter((s) => s.date)
+        .map((s) => ({
+          unit: u.id,
+          label: s.label,
+          date: s.date,
+          e: s.e,
+          n: s.n,
+          duration: s.duration,
+          resumeDate: s.resumeDate,
+        }))
+    : [];
   function csv() {
     const data = [
       [
@@ -1203,6 +1562,8 @@ function App() {
         "Mulai OH",
         "Selesai OH",
         "Rentang OH",
+        "Status",
+        "Keterangan",
       ],
     ];
     visible.forEach((x) =>
@@ -1233,6 +1594,44 @@ function App() {
         ]),
       ),
     );
+    if (matrix)
+      visible.forEach((x) =>
+        (db?.monitoring || [])
+          .filter(
+            (record) =>
+              record.unit === x.id &&
+              record.kind === "Susulan" &&
+              years.includes(+record.date.slice(0, 4)),
+          )
+          .sort((a, b) => a.date.localeCompare(b.date))
+          .forEach((record) =>
+            data.push([
+              x.id,
+              x.date,
+              x.sourceDate || "Master",
+              x.dual ? x.nosDate || "Master" : "",
+              "",
+              weekday(record.date),
+              "",
+              "",
+              "",
+              "",
+              "",
+              record.label,
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              "Pekerjaan susulan",
+              record.date,
+              "",
+              record.status,
+              record.note,
+            ]),
+          ),
+      );
     save(
       matrix ? "OH-" + first + "-" + (first + 9) + ".csv" : "Jadwal-OH.csv",
       "\ufeff" + data.map((r) => r.join(";")).join("\r\n"),
@@ -1514,10 +1913,11 @@ function App() {
                                   n +
                                   x.list.filter((s) =>
                                     s.date?.startsWith(String(y)),
-                                  ).length,
+                                  ).length +
+                                  followupEvents(x.id, y).length,
                                 0,
                               )}{" "}
-                              inspeksi
+                              kegiatan
                             </small>
                           </th>
                         ))}
@@ -1561,28 +1961,42 @@ function App() {
                                 const events = x.list.filter((s) =>
                                   s.date?.startsWith(String(y)),
                                 );
+                                const extra = followupEvents(x.id, y);
                                 return (
                                   <td key={y}>
-                                    {events.length ? (
-                                      events.map((s, i) => (
-                                        <button
-                                          key={i}
-                                          className={
-                                            "event " +
-                                            (s.major
-                                              ? "big"
-                                              : s.label === "B"
-                                                ? "mid"
-                                                : "")
-                                          }
-                                        >
-                                          <strong>{s.label}</strong>
-                                          <span>
-                                            {ohRange(s, true)} · {s.driver}
-                                          </span>
-                                        </button>
-                                      ))
-                                    ) : (
+                                    {events.length
+                                      ? events.map((s, i) => (
+                                          <button
+                                            key={i}
+                                            className={
+                                              "event " +
+                                              (s.major
+                                                ? "big"
+                                                : s.label === "B"
+                                                  ? "mid"
+                                                  : "")
+                                            }
+                                          >
+                                            <strong>{s.label}</strong>
+                                            <span>
+                                              {ohRange(s, true)} · {s.driver}
+                                            </span>
+                                          </button>
+                                        ))
+                                      : null}
+                                    {extra.map((record) => (
+                                      <button
+                                        key={record.id}
+                                        className="event followup"
+                                      >
+                                        <strong>{record.label}</strong>
+                                        <span>
+                                          {weekday(record.date)} ·{" "}
+                                          {record.status}
+                                        </span>
+                                      </button>
+                                    ))}
+                                    {!events.length && !extra.length && (
                                       <span className="blank">—</span>
                                     )}
                                   </td>
@@ -1785,6 +2199,16 @@ function App() {
                 <h3>
                   <Settings2 /> Asumsi dasar
                 </h3>
+                {overdue && (
+                  <OverdueOHPrompt
+                    key={overdue.id + overdue.overdueCycle}
+                    unit={overdue}
+                    busy={busy}
+                    onSave={(status, shiftedDate) =>
+                      saveOverdueOH(overdue, status, shiftedDate)
+                    }
+                  />
+                )}
                 <div className="fields">
                   <label>
                     EOH / hari
@@ -1948,46 +2372,93 @@ function App() {
                     ? "Rincian proyeksi hingga " + (first + 9)
                     : "Tiga inspeksi berikutnya"}
                 </h3>
-                {(matrix
-                  ? u.list.filter(
-                      (s, i) =>
-                        i === 0 || (s.date && s.date.slice(0, 4) <= first + 9),
-                    )
-                  : u.list.slice(0, 3)
-                ).map((s, i) => (
-                  <div key={i} className="step">
-                    <div className="line">
-                      <strong>{s.label}</strong>
-                      <b>
-                        {s.days === 0 && "Batas tercapai · "}
-                        {ohRange(s)}
-                      </b>
-                    </div>
-                    <div className="sub">
-                      {fmt(s.e)} EOH {u.dual && " / " + fmt(s.n) + " NOS"} ·{" "}
-                      {s.driver} · Durasi OH {s.duration} hari
-                      {s.duration > 0 && s.resumeDate && (
-                        <div>
-                          Operasi kembali {weekday(s.resumeDate)},{" "}
-                          {date(s.resumeDate)}
+                {isSelectedGT && (
+                  <button
+                    className="primary commit"
+                    disabled={busy || !projectionItems.length}
+                    onClick={saveProjections}
+                  >
+                    {busy
+                      ? "Menyimpan…"
+                      : notice.startsWith(u.id + " proyeksi")
+                        ? "Proyeksi tersimpan"
+                        : "Simpan proyeksi " + u.id}
+                  </button>
+                )}
+                {projectionSteps.map((s, i) =>
+                  (() => {
+                    const record = trackedProjection(u, s);
+                    return (
+                      <div key={record?.id || i} className="step">
+                        <div className="line">
+                          <strong>{s.label}</strong>
+                          <b>
+                            {s.days === 0 && "Batas tercapai · "}
+                            {ohRange(s)}
+                          </b>
                         </div>
-                      )}
-                      {Number.isFinite(s.days) && (
-                        <div>{fmt(s.days)} hari dari Tanggal Update</div>
-                      )}
-                      {u.dual && (
-                        <div>
-                          EOH {s.eDate ? date(s.eDate) : "—"} · NOS{" "}
-                          {s.nDate ? date(s.nDate) : "—"}
+                        <div className="sub">
+                          {fmt(s.e)} EOH {u.dual && " / " + fmt(s.n) + " NOS"} ·{" "}
+                          {s.driver} · Durasi OH {s.duration} hari
+                          {s.duration > 0 && s.resumeDate && (
+                            <div>
+                              Operasi kembali {weekday(s.resumeDate)},{" "}
+                              {date(s.resumeDate)}
+                            </div>
+                          )}
+                          {Number.isFinite(s.days) && (
+                            <div>{fmt(s.days)} hari dari Tanggal Update</div>
+                          )}
+                          {u.dual && (
+                            <div>
+                              EOH {s.eDate ? date(s.eDate) : "—"} · NOS{" "}
+                              {s.nDate ? date(s.nDate) : "—"}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                        {record && (
+                          <MonitoringFields
+                            record={record}
+                            busy={busy}
+                            onUpdate={updateMonitoring}
+                          />
+                        )}
+                      </div>
+                    );
+                  })(),
+                )}
+                {followups.length > 0 && (
+                  <>
+                    <h3>Pekerjaan susulan</h3>
+                    {followups.map((record) => (
+                      <div key={record.id} className="step">
+                        <div className="line">
+                          <strong>{record.label}</strong>
+                          <b>{date(record.date)}</b>
+                        </div>
+                        <MonitoringFields
+                          record={record}
+                          busy={busy}
+                          onUpdate={updateMonitoring}
+                        />
+                      </div>
+                    ))}
+                  </>
+                )}
+                <h3>Tambah pekerjaan susulan</h3>
+                <p>
+                  Tanggal susulan dicatat terpisah dan tidak menggeser proyeksi
+                  otomatis.
+                </p>
+                <FollowupForm unit={u} busy={busy} onSave={addFollowup} />
                 <div className="note">
-                  {u.next.days === 0
-                    ? "Verifikasi inspeksi dan reset counter. Jadwal lanjutan mengasumsikan OH pada tanggal acuan. "
-                    : " "}
+                  {u.overdueOH?.status === "no"
+                    ? "OH dijadwalkan ulang ke " +
+                      date(u.overdueOH.date) +
+                      "; tahap berikutnya mengikuti durasi OH. "
+                    : u.next.days === 0
+                      ? "Verifikasi inspeksi dan reset counter. Jadwal lanjutan mengasumsikan OH pada tanggal acuan. "
+                      : " "}
                   Mode otomatis menganggap tahap yang terlewati sudah selesai,
                   kecuali C/Major/OM.{" "}
                   {u.dual &&

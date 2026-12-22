@@ -593,6 +593,11 @@ select {
   background: #e5efff;
   border-color: #4c82cd;
 }
+.calendar .followup {
+  color: #6d3b8e;
+  background: #f2e9f7;
+  border-color: #a66bc2;
+}
 .blank {
   color: #aebbc6;
 }
