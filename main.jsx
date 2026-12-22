@@ -1263,7 +1263,7 @@ function App() {
         <div className="wrap line">
           <div className="brand">
             <img
-              src="public/images/logo-overhaul.png"
+              src="images/logo-overhaul.png"
               alt="Logo Jadwal Overhaul"
               style={{
                 width: 38,

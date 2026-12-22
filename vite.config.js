@@ -11,7 +11,7 @@ export default defineConfig(({ mode }) => {
       );
   }
   return {
-    publicDir: false,
+    publicDir: true,
     server: {
       host: "127.0.0.1",
       fs: {
